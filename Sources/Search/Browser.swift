@@ -1960,12 +1960,15 @@ final class Browser: NSObject, ObservableObject {
     /// Cookies, caches, local storage — everything a site left on this Mac,
     /// in every space. Clearing it signs you out of everything, which is
     /// the point.
-    func clearSites() {
+    func clearSites(then done: @escaping () -> Void = {}) {
         let types = WKWebsiteDataStore.allWebsiteDataTypes()
+        let cleared = DispatchGroup()
         // This profile's: another profile is another browser.
         for store in Spaces.stores(of: profileID) {
-            store.removeData(ofTypes: types, modifiedSince: .distantPast) {}
+            cleared.enter()
+            store.removeData(ofTypes: types, modifiedSince: .distantPast) { cleared.leave() }
         }
+        cleared.notify(queue: .main, execute: done)
         announce("Signed out of everything")
     }
 
@@ -1988,6 +1991,10 @@ final class Browser: NSObject, ObservableObject {
             cleared.enter()
             store.removeData(ofTypes: types, modifiedSince: .distantPast) { cleared.leave() }
         }
+        // And what Search fetched itself through its proxied session
+        // (ProxyNetwork.session: extensions from the Web Store, update
+        // checks), kept in ~/Library/Caches beside WebKit's (idea 1438).
+        URLCache.shared.removeAllCachedResponses()
         cleared.notify(queue: .main, execute: done)
         announce("Cache cleared")
     }
@@ -2662,6 +2669,10 @@ final class Browser: NSObject, ObservableObject {
 
     /// `card`: nil for a click on the tab, which follows the setting.
     func beginTabEdit(_ tab: Tab, card: Bool? = nil) {
+        // The tab you're on clicked while its video is full screen in a
+        // Space of its own: all this window has of it is WebKit's
+        // placeholder, so the video comes front (FullScreenReturn.swift).
+        if card == nil, FullScreenReturn.front(tab) { return }
         if card == nil, clickRenamesTab, renamesInPlace(tab) {
             beginTabRename(tab)
             return
@@ -6841,6 +6852,9 @@ final class Browser: NSObject, ObservableObject {
             select(back)
             return
         }
+        // The number of the tab you're on, its video full screen elsewhere:
+        // the video front, as a click on its row (FullScreenReturn.swift).
+        if tab.id == activeID, FullScreenReturn.front(tab) { return }
         select(tab, unfoldGroup: false)
     }
 
@@ -8749,10 +8763,25 @@ final class Browser: NSObject, ObservableObject {
 
     // MARK: - the address field
 
+    /// The address bar kept in sight (Settings › Always show the address
+    /// bar) is on screen: in the row above the page, which stays with the
+    /// column folded away, or at the top of the column or before the tabs
+    /// across the top while they are out. Not while a page fills the screen,
+    /// nor in a column of icons, which has no room for it.
+    var addressLineInSight: Bool {
+        guard prefs.addressLine, !frontFillsHere else { return false }
+        if prefs.toolbar { return true }
+        if folded { return false }
+        return !prefs.iconColumn
+    }
+
     /// ⌘L. The current address comes up selected, so typing over it replaces it
-    /// and Escape puts it back.
+    /// and Escape puts it back. With the address bar on screen, in that bar,
+    /// as a click there does: a blank tab's own field in the middle, or one
+    /// raised over the page, took the keys while the bar sat there unused
+    /// (idea 1435). ⌘T's field stays where it is.
     func edit() {
-        inlineEdit = false
+        inlineEdit = addressLineInSight
         // Again while it is up over the page: put away, as Escape would.
         if editing, !summoning, !launching, active?.isBlank == false {
             putAway()
@@ -8794,6 +8823,13 @@ final class Browser: NSObject, ObservableObject {
             editing = false
             typed = ""
             close(tab)
+            return
+        }
+        // The bar's field over a blank tab (⌘L, a click there): the tab's
+        // own field in the middle comes back, empty, as it was.
+        if inlineEdit, active?.isBlank == true {
+            editing = false
+            typed = ""
             return
         }
         // A blank tab has nothing behind the field to go back to.
@@ -10004,16 +10040,19 @@ extension Browser: WKNavigationDelegate, WKUIDelegate {
         }, drop: { decisionHandler(.deny) })
     }
 
-    /// navigator.permissions.query({name: 'camera' | 'microphone'}): what
-    /// Search would do if the page asked now — granted only when the site's
-    /// remembered choice would let it in without a question, denied when it
-    /// would be refused, prompt otherwise. Unanswered, WebKit says "prompt"
-    /// for a site Search lets straight in, and a site that reads it (Google
-    /// Meet, told it is Chrome) showed its camera and microphone as
-    /// waiting for permission and flashed "Click Allow". WebKit itself still
-    /// says "granted" after a grant in the same page, and never tells a page
-    /// "denied" it hasn't been refused in. Any other permission: prompt, as
-    /// before.
+    /// navigator.permissions.query({name: 'camera' | 'microphone'}): denied
+    /// when Search would refuse the site, prompt otherwise — a site Search
+    /// lets straight in included. WebKit itself says "granted" once the page
+    /// has been given that device, and never tells a page "denied" it hasn't
+    /// been refused in.
+    ///
+    /// Not "granted" from the remembered choice alone: WebKit names the
+    /// cameras and microphones (enumerateDevices' deviceId and label) only
+    /// after a grant in the page, and a page told "granted" — Google Meet,
+    /// told it is Chrome — took the blank list for no camera and no
+    /// microphone at all, every time the call's page was opened afresh. On
+    /// "prompt" it asks, Search lets it straight in, and the names follow
+    /// (idea 1440). Any other permission: prompt, as before.
     @objc(_webView:queryPermission:forOrigin:completionHandler:)
     func webView(_ webView: WKWebView, queryPermission name: String, forOrigin origin: WKSecurityOrigin,
                  completionHandler: @escaping (WKPermissionDecision) -> Void) {
@@ -10023,11 +10062,7 @@ extension Browser: WKNavigationDelegate, WKUIDelegate {
               webView.configuration.websiteDataStore.isPersistent, !(popupTab(for: webView)?.shy ?? false)
         else { return completionHandler(.prompt) }
         let site = "\(origin.protocol)://\(origin.host)" + (origin.port == 0 ? "" : ":\(origin.port)")
-        switch CaptureChoices.mediaDecision(kind, origin: site) {
-        case true?: completionHandler(.grant)
-        case false?: completionHandler(.deny)
-        case nil: completionHandler(.prompt)
-        }
+        completionHandler(CaptureChoices.mediaDecision(kind, origin: site) == false ? .deny : .prompt)
     }
 
     /// Tells the pages of `origin` that what navigator.permissions says of
