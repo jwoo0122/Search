@@ -511,3 +511,100 @@ enum YouTubeAds {
         return rules
     }
 }
+
+// YouTube's settings menu (quality, speed, subtitles) scrolled to its end
+// handed the rest of the wheel to the page, which scrolled away under the
+// player (idea 1492). That is the web's scroll chaining, the same in plain
+// WebKit, Safari and Chrome: YouTube's scrolling panel (.ytp-panel,
+// overflow-y: auto) doesn't say overscroll-behavior: contain. Search says it
+// for that panel alone, on YouTube's own hosts, Shield on or off: the menu
+// scrolls as it did and stops at its end. Nothing else on the page changes —
+// overscroll-behavior on html or body is what once stopped wheel scrolling
+// in WebKit (see Swipe.calm), and this is on neither. Put as Hide Elements'
+// sheets are, adopted by the document, so YouTube's style-src can't refuse it.
+enum YouTubeMenus {
+    static let css = ".ytp-settings-menu .ytp-panel, .ytp-settings-menu .ytp-panel-menu { overscroll-behavior: contain; }"
+
+    @MainActor static var script: String {
+        """
+        (function () {
+          if (\(YouTubeAds.hostList(YouTubeAds.hostsThisRun)).indexOf(location.hostname) < 0) return;
+          \(Veiling.sheets)
+          window.__officeSheet('office-youtube-menus', '\(css)');
+        })();
+        """
+    }
+}
+
+// YouTube's Shorts menu shows the watch-page Ambient mode choice, but the
+// Shorts player reads its own flags in PREF and can default to on. Seed those
+// flags from an explicit watch-page choice until Shorts has a choice of its own.
+// Written in the cookie store, not by the page: WebKit caps a cookie set from
+// script at 7 days, and PREF holds every other logged-out YouTube setting too.
+final class YouTubeAmbient: NSObject, WKScriptMessageHandler {
+    static let name = "searchYouTubeAmbient"
+    static let shared = YouTubeAmbient()
+
+    /// Tells Search the PREF values the page sees, on load and on each navigation.
+    @MainActor static var script: String {
+        """
+        (function () {
+          const host = location.hostname;
+          if (\(YouTubeAds.hostList(YouTubeAds.hostsThisRun)).indexOf(host) < 0) return;
+          if (host === 'youtube-nocookie.com' || host.endsWith('.youtube-nocookie.com')) return;
+
+          function syncChoice() {
+            const prefs = [...document.cookie.matchAll(/(?:^|;\\s*)PREF=([^;]*)/g)].map(match => match[1]);
+            if (prefs.length) window.webkit.messageHandlers.\(name).postMessage(prefs);
+          }
+
+          syncChoice();
+          document.addEventListener('yt-navigate-start', syncChoice, true);
+        })();
+        """
+    }
+
+    /// PREF's value with the Shorts flags seeded from the watch-page choice,
+    /// or nil when there is no watch-page choice or Shorts has one already.
+    static func withShortsChoice(_ pref: String) -> String? {
+        var keys = pref.components(separatedBy: "&")
+        guard let index = keys.firstIndex(where: { $0.hasPrefix("f7=") }) else { return nil }
+        let hex = keys[index].dropFirst(3)
+        guard hex.allSatisfy(\.isHexDigit), let flags = UInt32(hex, radix: 16) else { return nil }
+        let watchOn: UInt32 = 0x10, watchChosen: UInt32 = 0x40
+        let shortsOn: UInt32 = 0x8000, shortsChosen: UInt32 = 0x10000
+        guard flags & watchChosen != 0, flags & shortsChosen == 0 else { return nil }
+        let updated = (flags & ~shortsOn) | shortsChosen | (flags & watchOn != 0 ? shortsOn : 0)
+        keys[index] = "f7=" + String(updated, radix: 16)
+        return keys.joined(separator: "&")
+    }
+
+    /// The PREF to store for a page on `host`, or nil for none: the domain
+    /// cookie over a host-only one, with only f7 changed and the rest kept.
+    static func update(_ cookies: [HTTPCookie], host: String) -> HTTPCookie? {
+        let prefs = cookies.filter { cookie in
+            let domain = cookie.domain.hasPrefix(".") ? String(cookie.domain.dropFirst()) : cookie.domain
+            return cookie.name == "PREF" && (host == domain || host.hasSuffix("." + domain))
+        }
+        guard let pref = prefs.first(where: { $0.domain.hasPrefix(".") }) ?? prefs.first,
+              let value = withShortsChoice(pref.value), var properties = pref.properties else { return nil }
+        properties[.value] = value
+        return HTTPCookie(properties: properties)
+    }
+
+    func userContentController(_ controller: WKUserContentController, didReceive message: WKScriptMessage) {
+        guard let values = message.body as? [String], values.contains(where: { Self.withShortsChoice($0) != nil })
+        else { return }
+        MainActor.assumeIsolated {
+            let host = message.frameInfo.securityOrigin.host
+            // youtube-nocookie.com keeps no preferences: the page script
+            // skips it, and so does this, should a message come from it.
+            guard message.frameInfo.isMainFrame, YouTubeAds.hostsThisRun.contains(host),
+                  !host.hasSuffix("youtube-nocookie.com"),
+                  let jar = message.webView?.configuration.websiteDataStore.httpCookieStore else { return }
+            Task { @MainActor in
+                if let pref = Self.update(await jar.allCookies(), host: host) { await jar.setCookie(pref) }
+            }
+        }
+    }
+}
