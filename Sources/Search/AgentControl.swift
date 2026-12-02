@@ -1714,11 +1714,27 @@ final class AgentControl: ObservableObject {
             // are looking at never takes it from you.
             touch("focus", text) { focused in
                 let web = tab.web
-                if web.window === PageRoom.shared.window { web.window?.makeFirstResponder(web) }
-                guard self.live(session) else { return answer(AgentRefusal(code: "stopped", message: "Stopped in Search").said) }
+                let tookRoom = web.window === PageRoom.shared.window
+                if tookRoom { web.window?.makeFirstResponder(web) }
+                guard self.live(session) else {
+                    if tookRoom {
+                        SecureInput.resign(web)
+                        SecureInput.scheduleRelease()
+                    }
+                    return answer(AgentRefusal(code: "stopped", message: "Stopped in Search").said)
+                }
                 PageHands.type(text, into: web)
                 DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) {
-                    touch("verify", focused["want"] as? String) { finish($0) }
+                    // Checked first, let go after: taking the keys away blurs
+                    // the field, and a page's blur handler could change what
+                    // the check reads.
+                    touch("verify", focused["want"] as? String) { verified in
+                        if tookRoom {
+                            SecureInput.resign(web)
+                            SecureInput.scheduleRelease()
+                        }
+                        finish(verified)
+                    }
                 }
             }
         } else {
