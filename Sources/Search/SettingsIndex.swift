@@ -202,6 +202,9 @@ enum SettingsIndex {
               more: "Search watches the folder your Mac saves screenshots to (the Desktop, unless you chose another in ⇧⌘5 › Options) and lists each new one as it lands. Nothing already there is listed, the files stay where they are, and nothing leaves your Mac. macOS may ask once whether Search can see that folder.",
               keys: [Screenshots.key],
               words: ["screenshot", "screen shot", "capture", "library", "arc", "desktop", "drag", "upload", "image"], advanced: true, within: "downloads.extras"),
+        .init(id: "downloads.icons", group: "downloads", icon: "folder",
+              title: "Icons for a download's buttons", detail: "Show in Finder, Resume and Remove as a folder, ▶ and a red ✕",
+              keys: ["downloads.icons"], words: ["show in finder", "resume", "play", "remove", "icon", "icons", "x", "cross", "delete", "buttons", "symbols"], advanced: true, within: "downloads.extras"),
         .init(id: "downloads.open", group: "downloads", icon: "tray.and.arrow.down",
               title: "Open Downloads", detail: "From its button, ⇧⌘J and History › Downloads",
               more: "In a tab, as the side panel's card floating by the downloads button, or in the side panel beside the page.",
@@ -297,8 +300,8 @@ enum SettingsIndex {
               title: "Shorter tab bar", detail: "Only a few points above and below the tabs, for more of the page",
               keys: ["tabs.compact"], words: ["compact", "slim", "thin", "height", "padding", "tab bar", "toolbar"], advanced: true, within: "window.top"),
         .init(id: "address.shown", group: "window", icon: "link",
-              title: "Always show the address bar", detail: "The page's address, always in sight to type in",
-              keys: ["address.shown"], words: ["address bar", "url", "location", "url bar", "omnibox", "full address", "url field", "address field", "sidebar"]),
+              title: "Always show the address bar", detail: "The page's full URL, always in sight to type in",
+              keys: ["address.shown"], words: ["address bar", "url", "location", "url bar", "omnibox", "full address", "full url", "https", "protocol", "url field", "address field", "sidebar"]),
         .init(id: "address.width", group: "window", icon: "arrow.left.and.right",
               title: "Address width", detail: "Before the tabs across the top",
               keys: ["address.width"], words: ["address bar", "url", "width", "wide"], parent: "address.shown", advanced: true),
@@ -327,8 +330,11 @@ enum SettingsIndex {
               keys: ["window.glass.grain"], words: ["grain", "noise", "texture", "glass"], parent: "window.glass", advanced: true),
         .init(id: "tabs.liquid", group: "tablook", icon: "drop.halffull",
               title: "Liquid Glass tab", detail: "The tab you're on sits under a pane of glass that slides to the next tab",
-              more: "It bends the tabs it passes over. Pinned tabs and split pages keep their grey. Under Reduce Motion it goes straight to the tab you pick.",
+              more: "It bends the tabs it passes over. Split pages keep their grey, and pinned squares in colour their own look; pinned squares follow Glass on pinned squares. Under Reduce Motion it goes straight to the tab you pick.",
               keys: ["tabs.liquid"], words: ["liquid glass", "liquid", "glass", "active tab", "selected tab", "animation", "wobble"], advanced: true),
+        .init(id: "tabs.liquid.pins", group: "tablook", icon: "pin",
+              title: "Glass on pinned squares", detail: "The pinned square you're on sits under the glass too",
+              keys: ["tabs.liquid.pins"], words: ["liquid glass", "glass", "pinned", "pin", "square"], advanced: true, within: "tabs.liquid"),
         .init(id: "sidebar.roomy", group: "tablook", icon: "textformat.size.larger",
               title: "Roomier tabs", detail: "Taller rows, larger titles and bigger pinned squares in the column",
               keys: ["sidebar.roomy"], words: ["bigger", "larger", "text size", "accessibility"], parent: "tabs.layout"),
@@ -480,9 +486,9 @@ enum SettingsIndex {
               more: "When on, pinned tabs stay in their places and do not appear in the ⌃Tab switcher grid. Off, the switcher includes pinned tabs that are awake or in front.",
               keys: ["tabs.switcherLeavesOutPins"], words: ["ctrl tab", "switcher", "pins", "pinned", "exclude"], advanced: true, within: "tabs.switcher"),
         .init(id: "tabs.keysLeaveOutPins", group: "closing", icon: "pin.slash",
-              title: "Next Tab, Previous Tab and ⌘1–9 leave out pinned tabs", detail: "Otherwise they count the pins first",
-              more: "On, the keys step through regular tabs only and ⌘1 is the first of them; from a pin, Next Tab goes to the first regular tab and Previous Tab to the last.",
-              keys: ["tabs.keysLeaveOutPins"], words: ["next tab", "previous tab", "cmd 1", "numbers", "pins", "pinned", "exclude", "skip"], advanced: true, within: "tabs.switcher"),
+              title: "Pins counted by Next Tab, Previous Tab and ⌘1–9", detail: "Count all pinned tabs, pinned squares only, or no pinned tabs",
+              more: "The keys always count regular tabs. Pinned squares only counts the squares first and passes over pinned rows, inside and outside folders.",
+              keys: [TabKeyPins.key, TabKeyPins.legacyKey], words: ["next tab", "previous tab", "cmd 1", "numbers", "pins", "pinned", "rows", "squares", "exclude", "skip"], advanced: true, within: "tabs.switcher"),
         .init(id: "tabs.lazy", group: "newtabs", icon: "hourglass",
               title: "Load background tabs when you go to them", detail: "A link opened behind the page waits until you go to its tab",
               more: "With ⌘-click, the middle button, or a batch of links from another app. ⇧⌘-click still takes you there at once.",
@@ -631,7 +637,7 @@ enum SettingsIndex {
               more: "Drag across an area, click an element, or choose Whole Page; Esc cancels. The picture is copied and saved as a PNG in your downloads folder (unless Copy captures only is on), and goes nowhere else.",
               keys: ["pages.capture"], words: ["screenshot", "capture", "snapshot", "picture", "png", "arc"], kind: .note, findOnly: true),
         .init(id: "pages.extras", group: "pages", icon: "camera.viewfinder",
-              title: "Capture and Hide Elements", detail: "Copy captures only, and move or resize what you hide",
+              title: "Capture, Hide Elements and page scripts", detail: "Copy captures only, move or resize hidden things, and run your own scripts",
               kind: .wide, advanced: true),
         .init(id: "pages.capture.copyOnly", group: "pages", icon: "doc.on.clipboard",
               title: "Copy captures only", detail: "The picture is copied, and no file is saved in Downloads",
@@ -640,6 +646,10 @@ enum SettingsIndex {
               title: "Move and resize with Hide Elements", detail: "Drag what is outlined to move it, its right or bottom edge to resize it",
               more: "Kept for the site like a hidden thing, listed in Hidden on This Site and put back the same way; ⌘Z takes the last change back. A click still hides.",
               keys: ["hiding.shapes"], words: ["hide elements", "move", "resize", "drag", "size", "position", "zap", "arc", "boost"], advanced: true, within: "pages.extras"),
+        .init(id: "sites.scripts", group: "pages", icon: "chevron.left.forwardslash.chevron.right",
+              title: "Run your own page scripts", detail: "JavaScript files in your Scripts folder that declare where to run",
+              more: "Off by default. Put .js files with a @match header in Application Support/Search/Scripts. Scripts never run in private tabs or on Search's own pages.",
+              keys: ["sites.scripts"], words: ["userscript", "user script", "user scripts", "greasemonkey", "tampermonkey", "violentmonkey", "javascript", "js", "script", "scripts", "match", "inject", "custom script"], kind: .wide, advanced: true, within: "pages.extras"),
         .init(id: "sites.styles", group: "pages", icon: "paintbrush",
               title: "Your own style for a site", detail: "Change how a site looks with rules of your own: View › Edit Site Style…",
               more: "Applied as you type, to every page of that site, as Arc's Boosts. CSS only: Search never runs script you write in a page. Off, every style is kept but none is worn.",
@@ -680,10 +690,10 @@ enum SettingsIndex {
               keys: [Preferences.spreadDoorKey],
               words: ["spaces", "all", "overview", "expand", "side by side", "columns", "panels", "spread", "footer", "bottom"], advanced: true, within: "spaces.extras"),
         .init(id: "spaces.spreadPages", group: "spaces", icon: "sidebar.left",
-              title: "Bookmarks, Downloads and Settings beside the spaces", detail: "With every space side by side, the tray's buttons show them in the panels' place",
-              more: "⌘, ⇧⌘J and the bookmarks list come up there too while the spaces are out, rather than in a tab behind them. Spaces brings the panels back.",
+              title: "Search's own pages beside the spaces", detail: "Bookmarks, Downloads, Settings, History and Archive in the panels' place",
+              more: "⌘, ⇧⌘J, History, Archived Tabs and the bookmarks list come up there too while the spaces are out, rather than in a tab behind them. Spaces brings the panels back.",
               keys: [Preferences.spreadPagesKey],
-              words: ["spaces", "side by side", "tray", "bookmarks", "downloads", "settings", "panel", "spread"], advanced: true, within: "spaces.extras"),
+              words: ["spaces", "side by side", "tray", "bookmarks", "downloads", "settings", "history", "archive", "panel", "spread"], advanced: true, within: "spaces.extras"),
         .init(id: "profiles", group: "spaces", icon: "person.2",
               title: "Profiles", detail: "Spaces with their own sign-ins, history and bookmarks",
               more: "In windows of their own, unless Profiles in one window is on. Extensions, passwords and settings are shared. The arrows beside each profile change their order, which the numbered shortcuts follow.",
@@ -817,10 +827,20 @@ enum SettingsIndex {
               title: "Passwords from Apple's Passwords app", detail: "Your Passwords app's accounts and verification codes under their box. Unofficial",
               more: "Search talks to the helper Apple made for its Chrome extension, as that extension. Never in private tabs.",
               keys: ["passwords.apple"], words: ["icloud keychain", "apple"]),
+        .init(id: "passwords.apple.keep", group: "apple", icon: "timer",
+              title: "Stay connected after Search quits", detail: "No new code when Search opens again or updates, until you disconnect",
+              more: "A small process of Search's own keeps Apple's helper running while Search is closed, and only Search can reach it. Disconnect or turning Apple Passwords off ends it. A restart of the Mac asks for the code again.",
+              keys: ["passwords.apple.keep"], words: ["apple passwords", "code", "pairing", "relaunch", "restart", "keep"],
+              within: "passwords.apple"),
         .init(id: "contacts.fill", group: "forms", icon: "person.crop.rectangle",
               title: "Fill in your contact details", detail: "Your details from Contacts, offered under name, email, phone and address boxes",
               more: "A click fills the rest of the form's empty boxes too. Only your own card is read, and macOS asks first.",
               keys: ["contacts.fill"], words: ["autofill", "address", "email", "phone", "name", "contacts", "me card"]),
+        .init(id: "cards.fill", group: "forms", icon: "creditcard",
+              title: "Cards and addresses saved in Search", detail: "Under a checkout's card and address boxes, after Touch ID",
+              more: "Cards stay in this Mac's keychain, never synced, and their security code is never kept. Each fill asks for Touch ID or your Mac's password (a yes lasts a minute for that site). Only the card's own boxes get it, on the page or a known payment service's frame such as Stripe's. Never in private tabs. After a payment, Search offers to save the card you typed.",
+              keys: ["cards.fill"], words: ["credit card", "debit card", "payment", "checkout", "autofill", "wallet", "visa", "mastercard", "address", "shipping", "billing"],
+              within: "contacts.fill"),
 
         // Privacy
         .init(id: "shield", group: "blocking", icon: "shield.lefthalf.filled",
@@ -894,6 +914,10 @@ enum SettingsIndex {
               title: "Escape stops a page that is loading", detail: "As the ✕ in place of reload does, or ⌘.",
               more: "Only once nothing else is up for Escape to put away: the address field, find, a peek or a panel go first. A page that has finished loading keeps Escape for itself.",
               keys: ["keys.escapeStops"], words: ["escape", "esc", "stop", "stop loading", "cancel", "loading", "safari", "keyboard"], advanced: true, within: "mouse.habits"),
+        .init(id: "media.keepKeys", group: "mouse", icon: "playpause",
+              title: "Keep media keys on a paused tab", detail: "The play key and AirPods stay on the tab you paused instead of handing back after 10 s",
+              more: "Off, Search hands the media keys back ten seconds after a pause in the background so another music app can take them. Turn this on if you listen in Search and pressing play would otherwise open Apple Music.",
+              keys: ["media.keepKeys"], words: ["media keys", "play", "pause", "airpods", "now playing", "apple music", "youtube music", "spotify", "audio"], advanced: true, within: "mouse.habits"),
         .init(id: "autoscroll", group: "mouse", icon: "arrow.up.and.down.circle",
               title: "Scroll with the middle button", detail: "Click the wheel, then move the mouse to scroll, as on Windows",
               keys: ["autoscroll"], words: ["middle click", "autoscroll", "wheel"], advanced: true, within: "mouse.habits"),
@@ -1129,6 +1153,7 @@ enum SettingsIndex {
         // A click that edits nothing, or edits the name, has no card to leave out.
         case "tabs.clickRenames": return !prefs.iconColumn
         case "tabs.liquid": return LiquidTab.available && !(prefs.sidebar && prefs.sideIcons)
+        case "tabs.liquid.pins": return LiquidTab.available && prefs.liquidTabs && !(prefs.sidebar && prefs.sideIcons)
         case "window.glass.style": return prefs.glass && GlassStyle.liquidAvailable
         // With spaces on they are in the space's Colour…, beside its colour.
         case "window.glass.clear", "window.glass.grain": return prefs.glass && !prefs.usesSpaces
@@ -1140,6 +1165,7 @@ enum SettingsIndex {
         case "bookmarks.iconsOnly": return prefs.bookmarksBar
         case "bookmarks.newTabOnly": return prefs.bookmarksBar && !prefs.sideBookmarks
         case "passwords.fill.prove": return prefs.fillsPasswords
+        case "passwords.apple.keep": return prefs.applePasswords
         case "toolbar.left", "tabs.compact": return !prefs.sidebar
         case "profiles.oneWindow": return Profiles.shared.several
         case "spaces.links", "links.ask", "spaces.buttons", "spaces.spread", "pins.sameTab": return prefs.usesSpaces
@@ -1412,6 +1438,8 @@ extension SettingsIndex {
             "pins.linksNewTab": prefs.pinLinksOpenTabs,
             "keys.backspaceBack": prefs.backspaceGoesBack,
             "keys.escapeStops": prefs.escapeStopsLoading,
+            "media.keepKeys": prefs.keepsMediaKeys,
+            "sites.scripts": prefs.userScripts,
             "tabs.newEveryTime": prefs.newTabEveryTime,
             "links.peek": prefs.peekChoice.rawValue,
             "pages.120": prefs.fastPages.rawValue,
@@ -1475,12 +1503,21 @@ extension SettingsIndex {
         case "keys.escapeStops":
             guard let on = value as? Bool else { return false }
             prefs.escapeStopsLoading = on
+        case "media.keepKeys":
+            guard let on = value as? Bool else { return false }
+            prefs.keepsMediaKeys = on
+        case "sites.scripts":
+            guard let on = value as? Bool else { return false }
+            prefs.userScripts = on
         case "tabs.newEveryTime":
             guard let on = value as? Bool else { return false }
             prefs.newTabEveryTime = on
         case "sidebar.slides":
             guard let on = value as? Bool else { return false }
             prefs.slidesColumn = on
+        case "downloads.icons":
+            guard let on = value as? Bool else { return false }
+            prefs.downloadIcons = on
         case "sidebar.floating":
             guard let on = value as? Bool else { return false }
             prefs.floatingColumn = on

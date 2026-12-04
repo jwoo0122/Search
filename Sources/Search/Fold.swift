@@ -347,7 +347,31 @@ extension Browser {
     /// column's edge while it is away, and the column sliding back in,
     /// cover the page from the pointer's moves but not from a `press`.
     func covers(_ page: NSView, at point: NSPoint, press: Bool = false) -> Bool {
-        guard let window, page.window === window else { return false }
+        cover(page, at: point, press: press) != nil
+    }
+
+    /// What lies over the page there, if anything (see covers).
+    enum Cover {
+        /// A peek, the address field, a panel, the Find bar: the page is
+        /// told the pointer has gone, so nothing stays lit up under it.
+        case over
+        /// The column (or strip) away or out over the page: its edge, the
+        /// column out, or sliding back in. The page keeps what it last
+        /// heard, as in Arc: a menu the pointer was on as it went for the
+        /// edge (Gmail's rail) carries on opening under the column, and is
+        /// open as the column goes (idea 1703). Told the pointer had gone,
+        /// Gmail folded its rail away before the column came, and the
+        /// pointer coming off the column found it shut.
+        case column
+    }
+
+    func cover(_ page: NSView, at point: NSPoint, press: Bool = false) -> Cover? {
+        guard let window, page.window === window else { return nil }
+        if coversOver(page, window, at: point) { return .over }
+        return coversColumn(window, at: point, press: press) ? .column : nil
+    }
+
+    private func coversOver(_ page: NSView, _ window: NSWindow, at point: NSPoint) -> Bool {
         if peekInFront, let peek = peekTab, peek.built !== page { return true }
         // The address field raised over the page in front, by ⌘L or by ⌘T's
         // floating field, dims all of that page and only that page: with
@@ -365,6 +389,10 @@ extension Browser {
            hit !== page, !hit.isDescendant(of: page) {
             return true
         }
+        return false
+    }
+
+    private func coversColumn(_ window: NSWindow, at point: NSPoint, press: Bool) -> Bool {
         // ⌘S's icons opened over the page by its edge (idea 1604): the
         // column's width, titles and all, lies over the page.
         if prefs.iconsOpened, !folded, let size = window.contentView?.bounds.size {
@@ -1451,8 +1479,11 @@ final class FoldCover: NSView {
 /// Settings › The column folded away › A loading line (idea 269): with the
 /// tabs out of sight nothing said a page was coming, since the ring is on
 /// its tab. A hairline along the page's top, as far as WebKit says the page
-/// has come, only while it is loading. Drawn by a layer watching the view,
-/// so the page's progress never makes SwiftUI lay anything out again.
+/// has come, only until its document is in (PageView.documentIn): WebKit's
+/// own measure sits at a third from the document's arrival until its last
+/// image or tracker, and a page already there to read read as stuck. Drawn
+/// by a layer watching the view, so the page's progress never makes SwiftUI
+/// lay anything out again.
 struct LoadingLine: NSViewRepresentable {
     let web: WKWebView?
 
@@ -1489,13 +1520,21 @@ struct LoadingLine: NSViewRepresentable {
             web = next
             guard let next else { show(false, 0, animated: false); return }
             let changed: (WKWebView) -> Void = { [weak self] web in
-                MainActor.assumeIsolated { self?.show(web.isLoading, web.estimatedProgress, animated: true) }
+                MainActor.assumeIsolated { self?.show(Self.loading(web), web.estimatedProgress, animated: true) }
             }
             watched = [
                 next.observe(\.estimatedProgress, options: [.new]) { web, _ in changed(web) },
                 next.observe(\.isLoading, options: [.new]) { web, _ in changed(web) },
             ]
-            show(next.isLoading, next.estimatedProgress, animated: false)
+            if let page = next as? PageView {
+                watched.append(page.observe(\.documentIn, options: [.new]) { web, _ in changed(web) })
+            }
+            show(Self.loading(next), next.estimatedProgress, animated: false)
+        }
+
+        /// Loading, as far as the line goes: until the document is in.
+        private static func loading(_ web: WKWebView) -> Bool {
+            web.isLoading && (web as? PageView)?.documentIn != true
         }
 
         override func layout() {
@@ -1505,6 +1544,9 @@ struct LoadingLine: NSViewRepresentable {
 
         private func show(_ loading: Bool, _ progress: Double, animated: Bool) {
             let was = shown
+            // Already stopped: the page's progress goes on after its document
+            // is in, and must not cut the line's run to the end short.
+            if !loading, !was, animated { return }
             fraction = loading ? max(0.08, progress) : (was ? 1 : 0)
             shown = loading
             CATransaction.begin()

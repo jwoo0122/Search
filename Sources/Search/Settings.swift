@@ -929,6 +929,7 @@ struct SettingsPanel: View {
         case "downloads.folder": Pill("Change…") { chooseFolder() }
         case "downloads.ask": Switch(on: $prefs.asksWhereToSave)
         case "downloads.button": Switch(on: $prefs.alwaysShowsDownloads)
+        case "downloads.icons": Switch(on: $prefs.downloadIcons)
         case "downloads.screenshots": ScreenshotsSwitch(prefs: prefs)
         case "downloads.open":
             Picker("Open Downloads", selection: $prefs.downloadsOpening) {
@@ -992,6 +993,7 @@ struct SettingsPanel: View {
                 set: { on in withAnimation(Motion.glide) { prefs.compactStrip = on } }
             ))
         case "tabs.liquid": Switch(on: $prefs.liquidTabs)
+        case "tabs.liquid.pins": Switch(on: $prefs.liquidPins)
         case "sidebar.roomy":
             Switch(on: Binding(
                 get: { prefs.roomyTabs },
@@ -1069,7 +1071,15 @@ struct SettingsPanel: View {
         case "home.tiles": Switch(on: $prefs.homeTiles)
         case "tabs.switcherBehindFirst": Switch(on: $prefs.switcherBehindFirst)
         case "tabs.switcherLeavesOutPins": Switch(on: $prefs.switcherLeavesOutPins)
-        case "tabs.keysLeaveOutPins": Switch(on: $prefs.tabKeysLeaveOutPins)
+        case "tabs.keysLeaveOutPins":
+            Picker("Pins counted by tab shortcuts", selection: $prefs.tabKeyPins) {
+                Text("All pinned tabs").tag(TabKeyPins.all)
+                Text("Pinned squares only").tag(TabKeyPins.squares)
+                Text("No pinned tabs").tag(TabKeyPins.none)
+            }
+            .labelsHidden()
+            .pickerStyle(.menu)
+            .fixedSize()
         case "tabs.mirror": Switch(on: $prefs.mirrorsTabs)
         case "tabs.lazy": Switch(on: $prefs.lazyTabs)
         case "tabs.sleep":
@@ -1162,6 +1172,7 @@ struct SettingsPanel: View {
             Steps(stops: Preferences.zooms, value: $prefs.pageZoom, home: 1) { "\(Int(($0 * 100).rounded()))%" }
         case "pages.120": Segmented(options: FastPages.allCases.map { ($0, $0.title) }, selection: $prefs.fastPages)
         case "sites.styles": SiteStylesControl(prefs: prefs)
+        case "sites.scripts": UserScriptsControl(prefs: prefs)
         case "pages.capture.copyOnly": Switch(on: $prefs.copiesCapturesOnly)
         case "hiding.shapes": Switch(on: $prefs.hidingShapes)
         case "autocorrect": Switch(on: $prefs.autocorrect)
@@ -1231,6 +1242,7 @@ struct SettingsPanel: View {
         case "passwords.fill.prove": Switch(on: $prefs.asksBeforeFilling)
         case "passkeys": Switch(on: $prefs.passkeys)
         case "passwords.apple": Switch(on: $prefs.applePasswords)
+        case "passwords.apple.keep": Switch(on: $prefs.appleStaysConnected)
         // Turned on, macOS is asked whether Search may read Contacts; a no,
         // or no card of yours, leaves it off and says why.
         case "contacts.fill":
@@ -1247,6 +1259,17 @@ struct SettingsPanel: View {
                     }
                     prefs.fillsContacts = true
                 }
+            }))
+        // A copy that can't keep a card in the keychain (no access group)
+        // says so and stays off.
+        case "cards.fill":
+            Switch(on: Binding(get: { prefs.fillsCards }, set: { on in
+                guard on else { prefs.fillsCards = false; return }
+                guard CardKeeper.usable else {
+                    browser.announce("This copy of Search can't keep cards in the keychain")
+                    return
+                }
+                prefs.fillsCards = true
             }))
         case "shield": Switch(on: $prefs.shielded)
         case "sites.keep": Switch(on: Binding(get: { !prefs.keepsSignIns }, set: { prefs.keepsSignIns = !$0 }))
@@ -1285,6 +1308,7 @@ struct SettingsPanel: View {
         case "tabs.splitRow": Switch(on: $prefs.splitsSideBySide)
         case "keys.backspaceBack": Switch(on: $prefs.backspaceGoesBack)
         case "keys.escapeStops": Switch(on: $prefs.escapeStopsLoading)
+        case "media.keepKeys": Switch(on: $prefs.keepsMediaKeys)
         case "autoscroll": Switch(on: $prefs.autoScroll)
         case "wheel.smooth": Switch(on: $prefs.wheelGlides)
         case "launcher.on": Switch(on: $prefs.launcher)
@@ -1383,6 +1407,8 @@ struct SettingsPanel: View {
         case "passwords.apple":
             ApplePasswordsCard(prefs: prefs, bare: true)
                 .under()
+        case "contacts.fill":
+            if !searched, prefs.fillsCards { SavedCardsSettings(browser: browser).under() }
         case "profiles":
             if !searched {
                 ProfileList(browser: browser)

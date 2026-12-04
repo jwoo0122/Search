@@ -15,7 +15,8 @@ final class SettingsIndexTests: XCTestCase {
                            "pins.home", "pins.peek", "links.peek", "links.peekClick", "pages.120", "pages.120.mode",
                            "swipe.history", "tabs.address", "links.show", "float.flicks", "spaces", "pins.list",
                            "newtab.floating", "search.shift", "search.shiftCustom", "tabs.swipeBackCloses",
-                           "tabs.memory", "fold.loadingLine", "pins.colours", "pins.sameTab"]
+                           "tabs.memory", "fold.loadingLine", "pins.colours", "pins.sameTab",
+                           "passwords.apple", "passwords.apple.keep"]
 
     private func fresh(_ body: () -> Void) {
         let saved = touched.map { ($0, Store.settings.object(forKey: $0)) }
@@ -48,6 +49,15 @@ final class SettingsIndexTests: XCTestCase {
             // A row for a feature this Mac's WebKit lacks isn't listed at all.
             guard SettingsIndex.item(id) != nil else { continue }
             XCTAssertTrue(SettingsIndex.find(words).contains { $0.id == id }, words)
+        }
+    }
+
+    func testFullURLSettingIsFindableByAddressAndProtocol() {
+        let row = SettingsIndex.item("address.shown")
+        XCTAssertEqual(row?.title, "Always show the address bar")
+        XCTAssertEqual(row?.group, "window")
+        for word in ["full URL", "address bar", "HTTPS", "protocol"] {
+            XCTAssertTrue(SettingsIndex.find(word).contains { $0.id == "address.shown" }, word)
         }
     }
 
@@ -110,6 +120,32 @@ final class SettingsIndexTests: XCTestCase {
             }
             XCTAssertTrue(SettingsIndex.apply(key, true, to: prefs))
             XCTAssertTrue(Preferences().pinsSameTab)
+        }
+    }
+
+    /// Stay connected after Search quits (#1515): No unless chosen, with
+    /// nothing written for it, so an idle Search starts no second process;
+    /// a row under Apple Passwords' switch, there while it is on.
+    func testStayConnectedAfterQuitIsOffUnlessChosen() {
+        fresh {
+            let key = "passwords.apple.keep"
+            XCTAssertFalse(Preferences().appleStaysConnected)
+            XCTAssertNil(Store.settings.object(forKey: key), "nothing written for the default")
+            let prefs = Preferences()
+            prefs.appleStaysConnected = true
+            XCTAssertTrue(Preferences().appleStaysConnected, "turned on, it stands")
+
+            let row = SettingsIndex.item(key)
+            XCTAssertEqual(row?.keys, [key])
+            XCTAssertEqual(row?.within, "passwords.apple", "a line under Apple Passwords' switch")
+            XCTAssertEqual(row?.page, .passwords)
+            if let row {
+                prefs.applePasswords = false
+                XCTAssertFalse(SettingsIndex.applies(row, prefs))
+                prefs.applePasswords = true
+                XCTAssertTrue(SettingsIndex.applies(row, prefs))
+            }
+            XCTAssertTrue(SettingsIndex.find("apple passwords code").contains { $0.id == key })
         }
     }
 
@@ -357,6 +393,8 @@ final class SettingsIndexTests: XCTestCase {
         // Under Advanced, or a line of a row of several, still found.
         XCTAssertTrue(SettingsIndex.find("middle button").contains { $0.id == "autoscroll" })
         XCTAssertTrue(SettingsIndex.find("liquid glass").contains { $0.id == "tabs.liquid" })
+        XCTAssertTrue(SettingsIndex.find("glass on pinned").contains { $0.id == "tabs.liquid.pins" })
+        XCTAssertTrue(SettingsIndex.lines(of: "tabs.liquid").contains { $0.id == "tabs.liquid.pins" })
         XCTAssertTrue(SettingsIndex.find("double click rename").contains { $0.id == "tabs.clickRenames" })
         XCTAssertTrue(SettingsIndex.find("backspace").contains { $0.id == "keys.backspaceBack" })
         XCTAssertTrue(SettingsIndex.find("smooth scrolling").contains { $0.id == "wheel.smooth" && $0.advanced && $0.within == "mouse.habits" })
@@ -413,5 +451,26 @@ final class SettingsIndexTests: XCTestCase {
         XCTAssertTrue(browser.prefs.floatingColumn)
         XCTAssertTrue(Preferences().floatingColumn)
         XCTAssertTrue(browser.columnFloats, "Folded sidebar floats as a rounded card in Edge to edge mode when enabled")
+    }
+
+    func testDownloadIconsAreOffByDefaultAndFindable() {
+        let saved = Store.settings.object(forKey: "downloads.icons")
+        defer { Store.settings.set(saved, forKey: "downloads.icons") }
+        Store.settings.removeObject(forKey: "downloads.icons")
+
+        let prefs = Preferences()
+        XCTAssertFalse(prefs.downloadIcons, "a download's buttons keep their words unless asked")
+        XCTAssertNil(Store.settings.object(forKey: "downloads.icons"))
+
+        let row = SettingsIndex.item("downloads.icons")
+        XCTAssertEqual(row?.page, .general)
+        XCTAssertEqual(row?.advanced, true)
+        XCTAssertTrue(SettingsIndex.find("show in finder icon").contains { $0.id == "downloads.icons" })
+        XCTAssertTrue(SettingsIndex.find("remove x").contains { $0.id == "downloads.icons" })
+        XCTAssertTrue(SettingsIndex.find("resume icon").contains { $0.id == "downloads.icons" })
+
+        XCTAssertTrue(SettingsIndex.apply("downloads.icons", true, to: prefs))
+        XCTAssertTrue(prefs.downloadIcons)
+        XCTAssertTrue(Preferences().downloadIcons, "kept across launches")
     }
 }
