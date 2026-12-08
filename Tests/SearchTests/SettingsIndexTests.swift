@@ -163,6 +163,12 @@ final class SettingsIndexTests: XCTestCase {
         }
     }
 
+    func testApplePasswordsDetailNamesTheFillInSignInsSetting() throws {
+        let apple = try XCTUnwrap(SettingsIndex.item("passwords.apple"))
+        let fill = try XCTUnwrap(SettingsIndex.item("passwords.fill"))
+        XCTAssertTrue(apple.detail.contains(fill.title), "the row should name the setting that controls suggestions")
+    }
+
     /// Stay connected after Search quits (#1515): No unless chosen, with
     /// nothing written for it, so an idle Search starts no second process;
     /// a row under Apple Passwords' switch, there while it is on.
@@ -540,5 +546,13 @@ final class SettingsIndexTests: XCTestCase {
         XCTAssertFalse(PageView.swipeTaps, "the swipe reads it at once")
         XCTAssertEqual(SettingsIndex.values(prefs)["swipe.taps"] as? Bool, false)
         XCTAssertFalse(Preferences().swipeTaps, "kept across launches")
+    }
+
+    /// The order of spaces is changed from the Spaces row's list: the row
+    /// is found by reorder or arrange, and the list is under it.
+    func testSpacesAreFoundByReorderOrArrange() {
+        for words in ["reorder", "order", "arrange"] {
+            XCTAssertTrue(SettingsIndex.find(words).contains { $0.id == "spaces" }, words)
+        }
     }
 }

@@ -370,6 +370,7 @@ struct SearchApp: App {
                     // the one with the keys (up to four).
                     if browser.activeSplit != nil {
                         Button("Add Page to Split View") { browser.addPaneToSplit() }
+                            .shortcut("tabs.addPane")
                             .disabled(!browser.canAddPane)
                     }
                     Button("Focus Left Page") { browser.focusPane(onLeft: true) }
@@ -473,6 +474,8 @@ struct SearchApp: App {
                 Button(browser.pageKept ? "Edit Bookmark\u{2026}" : "Add This Page") { browser.bookmarkCurrent() }
                     .shortcut("bookmarks.add")
                     .disabled(!(browser.active?.isWeb ?? false))
+                Button("Bookmark All Tabs…") { browser.bookmarkAllTabs(asking: Ask.bookmarkTabs) }
+                    .disabled(!browser.canBookmarkAllTabs)
                 if browser.prefs.homeTiles {
                     // Settings › Site tiles on a new tab (HomeTiles.swift).
                     Button("Add This Page to New Tabs") { browser.active.map { browser.addTile(from: $0) } }
@@ -546,7 +549,7 @@ struct SearchApp: App {
                 Divider()
                 Button("Clear Browsing Data…") { browser.clearBrowsingData() }
                     .shortcut("history.clearData")
-                Button("Clear History") { browser.clearHistory() }
+                Button("Clear History…") { browser.clearBrowsingData() }
                     .shortcut("history.clear")
             }
             // Search › About Search, our own window with a What's New button
@@ -672,17 +675,24 @@ struct ContentView: View {
             if fullscreenTab != nil {
                 Color.black
             } else if browser.glassy {
-                GlassGround(prefs: browser.prefs, look: browser.wash)
-            } else if browser.homeBehindChrome {
-                HomeBackground(theme: browser.prefs.homeTheme, tuning: browser.prefs.homeTuning,
-                               image: browser.prefs.homeThemeImage)
+                GlassGround(prefs: browser.prefs, look: browser.wash, mix: browser.washMix)
+            } else if browser.homeCanShow {
+                // Going between a space on its blank tab and one that isn't,
+                // the one ground giving way to the other with the rows.
+                HomeBlend(mix: browser.washMix, atRest: browser.homeBehindChrome) {
+                    cards ? Palette.frame : Palette.ground
+                } home: {
+                    HomeBackground(theme: browser.prefs.homeTheme, tuning: browser.prefs.homeTuning,
+                                   image: browser.prefs.homeThemeImage)
+                }
             } else {
                 cards ? Palette.frame : Palette.ground
             }
             // As cards, the column, the bookmarks bar and the gaps around the
             // page share that ground, so the space's colour washes all of it
             // alike. Edge to edge the column and the strip bring their own.
-            if cards && !browser.glassy && !browser.homeBehindChrome { SpaceWash(look: browser.wash) }
+            // None over the Home background (chromeWash).
+            if cards && !browser.glassy { SpaceWash(look: browser.chromeWash, mix: browser.washMix) }
 
             // One stage, always. It starts beside the column and under the
             // strip, not behind them — a page sliding beneath floating chrome
@@ -1248,6 +1258,7 @@ struct ContentView: View {
             switcher: browser.tabSwitcher,
             tab: { [browser] id in browser.tabs.first { $0.id == id } ?? LittleWindow.holding(id)?.tab },
             current: browser.activeID,
+            glassy: browser.glassy,
             pick: { [browser] id in browser.commitTabSwitch(picking: id) }
         )
     }
@@ -1343,7 +1354,7 @@ struct ContentView: View {
             .environment(\.tabShortcutNumbers, browser.tabShortcutNumbers)
             // One gradient across the column, the bars and the ground alike.
             .environment(\.washRoom, CGSize(width: across, height: tall))
-            // And as strongly, Subtle, Rich or Vivid, as the space on screen asks.
+            // And as strongly, Subtle, Rich, Vivid or Bold, as the space on screen asks.
             .environment(\.washStrength, browser.washStrength)
             // The live tab as a pane of Liquid Glass, where the Mac has it.
             .environment(\.liquidTabs, browser.prefs.liquidTabs && LiquidTab.available)
@@ -2118,11 +2129,7 @@ struct ContentView: View {
         guard let window, event.window === window else { return false }
         // Settings, History and the rest are tabs, and ⌃Tab goes to and
         // from them like any other.
-        return !browser.welcoming &&
-            !browser.reviewing && browser.styling == nil && !browser.bookmarksOpen &&
-            !browser.veiling && !browser.summoning && !browser.makingSpace &&
-            !browser.peekInFront && browser.editingTab == nil &&
-            browser.asking == nil && browser.offering == nil && browser.cardOffering == nil && browser.suggesting == nil
+        return browser.allowsTabSwitcher
     }
 
     /// The keys of the top row, by where they sit rather than what they type.
@@ -2275,6 +2282,7 @@ struct ContentView: View {
                 browser.picked = nil
                 return true
             }
+            if browser.dismissFloatingSidebar() { return true }
             // Something typed into a new tab: Escape clears it first, the
             // tab staying where it is, as in Arc and Safari; the next Escape
             // finds the tab unused and takes it away (below). Before, a typed
@@ -2418,6 +2426,7 @@ struct ContentView: View {
                 if Command.archive.contains(command.id), browser.prefs.tabLife == .never { return false }
                 if Command.capture.contains(command.id), !browser.prefs.capturesPages { return false }
                 if Command.styles.contains(command.id), !browser.prefs.sitesStyles { return false }
+                if command.id == Command.floatingSidebar, !browser.canToggleFloatingSidebar { return false }
                 // An arrow the text system uses moves the caret, whichever
                 // command wears it — Back on ⌘←, or anything else on ⌘↑ or
                 // ⌥→. Handed straight to the focused editor or page here so
@@ -2432,6 +2441,7 @@ struct ContentView: View {
                     }
                     return false
                 }
+                if event.isARepeat, command.id == Command.downloadsPanel || command.id == Command.floatingSidebar { return true }
                 command.run(browser)
                 return true
             }

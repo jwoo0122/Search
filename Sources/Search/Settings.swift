@@ -470,6 +470,9 @@ struct SettingsPanel: View {
         case .keyboard:
             groups(of: page)
             GroupBlock(title: "Shortcuts", icon: "command") {
+                if let navigation = SettingsIndex.item("keys.singleNavigation") {
+                    Card { row(navigation) }
+                }
                 ShortcutsPage(browser: browser, store: .shared, prefs: prefs)
             }
         case .privacy:
@@ -982,6 +985,7 @@ struct SettingsPanel: View {
         case "window.menuBarOver": Switch(on: $prefs.menuBarOverPage)
         case "window.squareFolded": Switch(on: $prefs.squareFolded)
         case "address.shown": Switch(on: $prefs.addressLine)
+        case "address.floatingOnCommand": Switch(on: $prefs.floatingAddressOnCommand)
         case "fold.loadingLine": Switch(on: $prefs.showsLoadingLine)
         case "scrollbars.fade": Switch(on: $prefs.scrollbarsFade)
         case "address.width": Segmented(options: AddressWidth.allCases.map { ($0, $0.title) }, selection: $prefs.addressWidth)
@@ -1070,6 +1074,7 @@ struct SettingsPanel: View {
         case "tabs.privateWindow": Switch(on: $prefs.privateTabsInSeparateWindow)
         case "tabs.newPrivate": Switch(on: $prefs.newTabsArePrivate)
         case "tabs.newEveryTime": Switch(on: $prefs.newTabEveryTime)
+        case "tabs.newAfterCurrent": Switch(on: $prefs.newTabAfterCurrent)
         case "tabs.keepWindow": Switch(on: $prefs.keepWindowAfterLast)
         case "tabs.closeWindowWithPage": Switch(on: $prefs.closesWindowWithLastPage)
         case "tabs.closeUnderField": Switch(on: $prefs.closeUnderField)
@@ -1168,7 +1173,15 @@ struct SettingsPanel: View {
         case "float.own":
             Segmented(options: FloatOwn.allCases.map { ($0, $0.title) }, selection: $prefs.floatOwn, wide: true)
                 .frame(maxWidth: 340)
-        case "media.click": Switch(on: $prefs.waitsForPlay)
+        case "media.click":
+            Picker("Auto-play", selection: $prefs.autoplay) {
+                ForEach(AutoplayChoice.allCases) { choice in
+                    Text(choice.title).tag(choice)
+                }
+            }
+            .labelsHidden()
+            .pickerStyle(.menu)
+            .fixedSize()
         case "fullscreen.escapeTwice": Switch(on: $prefs.escapeTwice)
         case "fullscreen.keepsWindow": Switch(on: $prefs.keepsWindow)
         case "translate.target":
@@ -1214,6 +1227,7 @@ struct SettingsPanel: View {
         case "spaces.links": Switch(on: $prefs.sendsLinksToSpaces)
         case "spaces.buttons": Switch(on: $prefs.spaceButtons)
         case "spaces.dots": Switch(on: $prefs.spaceDots)
+        case "spaces.heading": Switch(on: $prefs.spaceHeading)
         case "spaces.spread": Switch(on: $prefs.spreadDoor)
         case "spaces.spreadPages": Switch(on: $prefs.spreadPages)
         case "links.ask": Switch(on: $prefs.asksSpaceForLinks)
@@ -1291,7 +1305,7 @@ struct SettingsPanel: View {
             }
         case "notifications.ask": Switch(on: $prefs.siteNotifications)
         case "privacy.forget": Pill("Forget choices") { browser.forgetCaptureChoices() }
-        case "clear.history": Pill("Clear") { browser.clearHistory() }
+        case "clear.history": Pill("Clear…") { browser.clearBrowsingData() }
         case "clear.cookies": Pill("Sign out of everything") { browser.clearSites() }
         case "clear.cache": Pill("Clear") { browser.clearCache() }
         default: EmptyView()
@@ -1315,6 +1329,7 @@ struct SettingsPanel: View {
         case "split.controls": Switch(on: $prefs.splitControls)
         case "tabs.dropOnto": Switch(on: $prefs.splitsOnDrop)
         case "tabs.splitRow": Switch(on: $prefs.splitsSideBySide)
+        case "keys.singleNavigation": Switch(on: $prefs.singleKeyNavigation)
         case "keys.backspaceBack": Switch(on: $prefs.backspaceGoesBack)
         case "keys.tabLinks": Switch(on: $prefs.tabHighlightsLinks)
         case "keys.escapeStops": Switch(on: $prefs.escapeStopsLoading)
@@ -1426,6 +1441,11 @@ struct SettingsPanel: View {
         case "profiles":
             if !searched {
                 ProfileList(browser: browser)
+                    .under()
+            }
+        case "spaces":
+            if !searched, prefs.usesSpaces {
+                SpaceList(browser: browser)
                     .under()
             }
         case "spaces.links":
