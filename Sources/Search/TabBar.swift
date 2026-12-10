@@ -84,7 +84,7 @@ struct TabBar: View {
                     .frame(width: lights)
                     // Search's own buttons there in full screen, when
                     // Settings asks (FullScreenLights, idea 1679).
-                    .overlay { if browser.ownLights { FullScreenLights(vertical: false) } }
+                    .overlay { if browser.ownLightsShown { FullScreenLights(vertical: false) } }
 
                 HStack(spacing: Metrics.tabGap) {
                     // Back, forward and reload by the lights, when asked.
@@ -906,6 +906,9 @@ struct Helm: View {
                         if !nav.loading && tab.isWeb {
                             Button("Reload Page From Origin") { front(); browser.reload(fromOrigin: true) }
                                 .shortcut("view.reloadOrigin")
+                            Button(SiteDataReload.title) { browser.clearSiteAndReload() }
+                                .shortcut(SiteDataReload.command)
+                                .disabled(!browser.canClearSiteAndReload)
                         }
                     }
                 }
@@ -2405,9 +2408,7 @@ struct TabMenu: View {
         Button("Put to Sleep") { browser.sleepByHand(tab) }
         .disabled(browser.awake(because: tab, byHand: true) != nil)
         Divider()
-        if browser.putsAway(tab) {
-            // A grouped tab's page: put away, as its minus does, or closed
-            // for real, out of the group (idea 1189).
+        if browser.canPutAway(tab) {
             Button("Put Away") { browser.putAway(tab) }
             Button("Close Tab") { browser.close(tab) }
         } else {

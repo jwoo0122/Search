@@ -477,18 +477,26 @@ enum SettingsIndex {
         .init(id: "tabs.newAfterLast", group: "closing", icon: "plus.rectangle.on.rectangle",
               title: "Leave a new tab when the last tab closes", detail: "Otherwise you land on a pinned tab",
               keys: ["tabs.newAfterLast"], words: ["last tab"], kind: .note, findOnly: true),
+        .init(id: "tabs.closeShortcut", group: "closing", icon: "xmark.rectangle",
+              title: "What ⌘W closes", detail: "By default, grouped tabs are put away: their pages unload and their rows stay",
+              kind: .wide, advanced: true),
+        .init(id: "tabs.closeGroupedTabs", group: "closing", icon: "xmark.rectangle",
+              title: "⌘W closes grouped tabs in one press", detail: "Off: ⌘W puts the page away and keeps the tab in its group",
+              more: "Right-click a grouped tab and choose Put Away to keep its row. Reopen a closed tab with ⇧⌘T.",
+              keys: ["tabs.closeGroupedTabs"], words: ["cmd w", "tab groups", "close tab", "put away", "gray", "grey"],
+              advanced: true, within: "tabs.closeShortcut"),
         .init(id: "tabs.keepWindow", group: "closing", icon: "macwindow",
               title: "Keep the window when its last tab closes", detail: "⌘W on the last, empty tab leaves it; ⇧⌘W closes the window",
               more: "As in Arc: closing the last page leaves an empty tab, and closing that one does nothing more, so a window isn't closed by a ⌘W too many.",
-              keys: ["tabs.keepWindow"], words: ["last tab", "close window", "keep window", "cmd w"], advanced: true),
+              keys: ["tabs.keepWindow"], words: ["last tab", "close window", "keep window", "cmd w"], advanced: true, within: "tabs.closeShortcut"),
         .init(id: "tabs.closeWindowWithPage", group: "closing", icon: "xmark.rectangle",
               title: "Close the window with its last page", detail: "⌘W on the only page closes the window instead of leaving an empty tab",
               more: "As in Safari and Chrome. Only when the page is the window's only tab: with pins or groups beside it nothing changes. ⇧⌘T brings the window back with its page. The other end of Keep the window when its last tab closes: turning one on turns the other off.",
-              keys: ["tabs.closeWindowWithPage"], words: ["last tab", "close window", "cmd w", "safari", "chrome"], advanced: true, within: "tabs.keepWindow"),
+              keys: ["tabs.closeWindowWithPage"], words: ["last tab", "close window", "cmd w", "safari", "chrome"], advanced: true, within: "tabs.closeShortcut"),
         .init(id: "tabs.closeUnderField", group: "closing", icon: "xmark.square",
               title: "⌘W closes the tab under the address field", detail: "Otherwise it puts the field away first",
               more: "For the field ⌘L or ⌘K raised over a page, as in Safari and Chrome. ⌘T's floating new tab is still only put away, and Escape always puts the field away.",
-              keys: ["tabs.closeUnderField"], words: ["cmd w", "cmd l", "address field", "close tab", "safari", "chrome"], advanced: true, within: "tabs.keepWindow"),
+              keys: ["tabs.closeUnderField"], words: ["cmd w", "cmd l", "address field", "close tab", "safari", "chrome"], advanced: true, within: "tabs.closeShortcut"),
         .init(id: "tabs.closeGoesBack", group: "closing", icon: "arrow.uturn.backward",
               title: "Closing a tab goes back to the one before", detail: "Otherwise you land on the tab beside it",
               more: "The tab you viewed last in this space, as ⌃Tab would take you. The other half of a Split View stays first.",
@@ -733,7 +741,7 @@ enum SettingsIndex {
               words: ["arc", "cmd", "command", "control", "ctrl", "spaces", "numbers", "digits", "shortcut", "keys", "⌘1", "⌃1", "switch spaces", "swap"], advanced: true, within: "spaces.extras"),
         .init(id: "spaces.buttons", group: "spaces", icon: "square.grid.3x1.below.line.grid.1x2",
               title: "One button per space", detail: "Every space beside the bookmarks, one click away",
-              more: "In place of the space's single icon and its menu. A click on the space you are in opens that menu. At the foot of the column the buttons are centred.",
+              more: "In place of the space's single icon and its menu. A click on the space you are in opens that menu, and the + after the last makes a new space (switchable below). At the foot of the column the buttons are centred.",
               keys: [Preferences.spaceButtonsKey],
               words: ["arc", "spaces", "buttons", "icons", "switcher", "dot", "footer", "bottom"], advanced: true, within: "spaces.extras"),
         .init(id: "spaces.dots", group: "spaces", icon: "circle.grid.2x1",
@@ -741,6 +749,11 @@ enum SettingsIndex {
               more: "The others are small dots in their colour (grey for a space without one), in the same order. Point at one for its name; a click goes to that space.",
               keys: [Preferences.spaceDotsKey],
               words: ["zen", "dots", "spaces", "buttons", "small", "compact", "footer"], parent: "spaces.buttons", advanced: true, within: "spaces.extras"),
+        .init(id: "spaces.plus", group: "spaces", icon: "plus",
+              title: "A + after the last space", detail: "Makes a new space, as New Space… in the space's menu does",
+              more: "Off, the row holds only the spaces' buttons; New Space… stays in the space's menu.",
+              keys: [Preferences.spacePlusKey],
+              words: ["plus", "+", "new space", "add", "button", "hide", "spaces", "footer"], parent: "spaces.buttons", advanced: true, within: "spaces.extras"),
         .init(id: "spaces.heading", group: "spaces", icon: "text.alignleft",
               title: "Space name above the tabs", detail: "The space's icon and name, as Arc shows it",
               more: "A quiet line under the pinned squares, in the space's colour for its icon, so you see which space you are in without looking at the foot of the column. Not shown in the column of icons.",
@@ -862,7 +875,7 @@ enum SettingsIndex {
               keys: ["newtab.high"], words: ["new tab", "empty tab", "field", "position", "higher", "top", "y axis", "theme", "background", "picture"], advanced: true, within: "field.extras"),
         .init(id: "newtab.recent", group: "opening", icon: "clock.arrow.circlepath",
               title: "Recent places in the new tab", detail: "Before you type, ⌘T's field lists the last three places you went",
-              more: "From History on this Mac, leaving out pages already open, which ⌘K finds. Nothing is picked until an arrow key picks it, and a private tab lists nothing.",
+              more: "Open Blank Tab is selected first. Press ↓ for a recent place from History on this Mac. Pages already open are left out, and private tabs offer no recent places.",
               keys: ["newtab.recent"], words: ["recent", "history", "suggestions", "cmd t", "last visited"], kind: .note, findOnly: true),
         .init(id: "newtab.arc", group: "opening", icon: "rectangle.stack",
               title: "⌘T finds your open tabs", detail: "As you type, an open tab or a pin that matches is picked, and Return goes to it",
@@ -1262,7 +1275,7 @@ enum SettingsIndex {
         case "address.paneToolbars": return prefs.toolbar && prefs.splitView
         case "profiles.oneWindow": return Profiles.shared.several
         case "spaces.links", "links.ask", "spaces.buttons", "spaces.spread", "spaces.wrap", "spaces.heading", "pins.sameTab": return prefs.usesSpaces
-        case "spaces.dots": return prefs.showsSpaceButtons
+        case "spaces.dots", "spaces.plus": return prefs.showsSpaceButtons
         case "spaces.spreadPages": return prefs.usesSpaces && prefs.spreadDoor
         case "tabs.frontBeside", "tabs.newAfterCurrent": return prefs.newTabPlace == .next
         case "newtab.recent", "newtab.arc": return prefs.floatingNewTab
@@ -1313,7 +1326,7 @@ enum SettingsIndex {
         case "tabs.clickRenames": return "Only with titles in the column or tabs across the top"
         case "profiles.oneWindow": return "Only with more than one profile"
         case "spaces.links", "links.ask", "spaces.buttons", "spaces.spread", "spaces.wrap", "spaces.heading", "pins.sameTab": return "Only with Spaces on"
-        case "spaces.dots": return "Only with One button per space on"
+        case "spaces.dots", "spaces.plus": return "Only with One button per space on"
         case "spaces.spreadPages": return "Only with Every space side by side on"
         case "sidebar.player": return "Only with titles in the sidebar"
         case "tabs.frontBeside", "tabs.newAfterCurrent": return "Only with New tab position on After current"

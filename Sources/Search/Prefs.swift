@@ -840,6 +840,11 @@ final class Preferences: ObservableObject {
     @Published var closeUnderField: Bool {
         didSet { store.set(closeUnderField, forKey: "tabs.closeUnderField") }
     }
+    /// Close Tab can remove a grouped tab on the first press, without
+    /// putting its page away first. Off unless asked for.
+    @Published var closesGroupedTabs: Bool {
+        didSet { store.set(closesGroupedTabs, forKey: "tabs.closeGroupedTabs") }
+    }
     /// Closing the tab on screen goes back to the one viewed before it
     /// rather than the neighbour (see Browser.close). Off unless asked for.
     @Published var closeGoesBack: Bool {
@@ -1516,6 +1521,12 @@ final class Preferences: ObservableObject {
         didSet { store.set(spaceDots, forKey: Preferences.spaceDotsKey) }
     }
     nonisolated static let spaceDotsKey = "spaces.dots"
+    /// With a button per space, the + after the last that makes a new
+    /// space (#2305). On unless turned off (#2318, #2319).
+    @Published var spacePlus: Bool {
+        didSet { store.set(spacePlus, forKey: Preferences.spacePlusKey) }
+    }
+    nonisolated static let spacePlusKey = "spaces.plus"
     /// The space's icon and name above the column's rows, as Arc heads its
     /// pinned tabs with the space's name. Off unless asked for, and only with
     /// spaces on.
@@ -2140,6 +2151,7 @@ final class Preferences: ObservableObject {
         keepWindowAfterLast = store.bool(forKey: "tabs.keepWindow")
         closesWindowWithLastPage = store.bool(forKey: "tabs.closeWindowWithPage") && !store.bool(forKey: "tabs.keepWindow")
         closeUnderField = store.bool(forKey: "tabs.closeUnderField")
+        closesGroupedTabs = store.bool(forKey: "tabs.closeGroupedTabs")
         closeGoesBack = store.bool(forKey: "tabs.closeGoesBack")
         // Built in, with no switch since 27 Nov 2026; a choice made before stands (see Retired).
         undoReopensTab = Retired.on("tabs.undoReopens", store)
@@ -2343,6 +2355,7 @@ final class Preferences: ObservableObject {
         sendsLinksToSpaces = store.bool(forKey: SpaceRoutes.key)
         spaceButtons = store.bool(forKey: Preferences.spaceButtonsKey)
         spaceDots = store.bool(forKey: Preferences.spaceDotsKey)
+        spacePlus = store.object(forKey: Preferences.spacePlusKey) as? Bool ?? true
         spaceHeading = store.bool(forKey: Preferences.spaceHeadingKey)
         wrapSpaces = store.bool(forKey: Preferences.wrapSpacesKey)
         spreadDoor = store.bool(forKey: Preferences.spreadDoorKey)
