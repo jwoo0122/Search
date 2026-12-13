@@ -112,6 +112,7 @@ struct SettingsPanel: View {
         static func named(_ name: String) -> Page? {
             switch name.lowercased() {
             case "downloads": return .general
+            case "profiles": return .spaces
             case "shortcuts", "mouse": return .keyboard
             case "whatsnew", "new": return .whatsNew
             default: return Page(rawValue: name.lowercased())
@@ -140,7 +141,10 @@ struct SettingsPanel: View {
         Group {
             if asTab { tabbed } else { card }
         }
-        .onChange(of: browser.settingsFind) { _, _ in finding = true }
+        .onChange(of: browser.settingsFind) { _, _ in
+            if let tabID, browser.settingsQueries[tabID] == nil, found == nil { query = "" }
+            finding = true
+        }
         // Find a setting takes the keys as Settings opens, as System
         // Settings' search does: type a setting's name at once (#1611).
         // A turn later, once the tab has taken the window's keys.
@@ -203,6 +207,7 @@ struct SettingsPanel: View {
 
     private func follow(_ asked: String?) {
         guard let asked, let wanted = Page.named(asked), wanted != .ai || AI.shipped, wanted != page else { return }
+        if found == nil { query = "" }
         page = wanted
     }
 
@@ -956,6 +961,7 @@ struct SettingsPanel: View {
                 Pill("Change…") { chooseFolder(from: prefs.downloads).map { prefs.downloads = $0 } }
             }
         case "downloads.ask": Switch(on: $prefs.asksWhereToSave)
+        case "downloads.twice": Switch(on: $prefs.warnsDownloadingTwice)
         case "downloads.button": Switch(on: $prefs.alwaysShowsDownloads)
         case "downloads.icons": Switch(on: $prefs.downloadIcons)
         case "downloads.screenshots": ScreenshotsSwitch(prefs: prefs)
@@ -1047,6 +1053,11 @@ struct SettingsPanel: View {
             Switch(on: Binding(
                 get: { prefs.doorsUp },
                 set: { on in withAnimation(Motion.glide) { prefs.doorsUp = on } }
+            ))
+        case "sidebar.evenHelm":
+            Switch(on: Binding(
+                get: { prefs.evenHelm },
+                set: { on in withAnimation(Motion.glide) { prefs.evenHelm = on } }
             ))
         case "extensions.atAddress":
             Switch(on: Binding(
@@ -1143,6 +1154,7 @@ struct SettingsPanel: View {
             .pickerStyle(.menu)
             .fixedSize()
         case "tabs.shortcuts": Switch(on: $prefs.showsTabShortcuts)
+        case "tabs.copySelectedAddresses": Switch(on: $prefs.copiesSelectedTabAddresses)
         case "tabs.address":
             Switch(on: Binding(
                 get: { prefs.showsAddress },
@@ -1220,6 +1232,7 @@ struct SettingsPanel: View {
         case "pages.120": Segmented(options: FastPages.allCases.map { ($0, $0.title) }, selection: $prefs.fastPages)
         case "sites.styles": SiteStylesControl(prefs: prefs)
         case "sites.scripts": UserScriptsControl(prefs: prefs)
+        case "find.center": Switch(on: $prefs.findCenters)
         case "pages.capture.copyOnly": Switch(on: $prefs.copiesCapturesOnly)
         case "hiding.shapes": Switch(on: $prefs.hidingShapes)
         case "autocorrect": Switch(on: $prefs.autocorrect)
@@ -1295,6 +1308,7 @@ struct SettingsPanel: View {
         case "passkeys": Switch(on: $prefs.passkeys)
         case "passwords.apple": Switch(on: $prefs.applePasswords)
         case "passwords.apple.keep": Switch(on: $prefs.appleStaysConnected)
+        case "passwords.apple.save": Switch(on: $prefs.savesToApplePasswords)
         // Turned on, macOS is asked whether Search may read Contacts; a no,
         // or no card of yours, leaves it off and says why.
         case "contacts.fill":
@@ -1472,7 +1486,7 @@ struct SettingsPanel: View {
         case "downloads.folder":
             ProfileDownloads(prefs: prefs).under()
         case "profiles":
-            if !searched {
+            if !searched || searching {
                 ProfileList(browser: browser)
                     .under()
             }
@@ -1664,6 +1678,9 @@ struct SettingsPanel: View {
     private var savingDetail: String {
         if #available(macOS 15.4, *), let name = Extensions.shared.passwordSavingTakenBy {
             return "\(name) does the saving; it asked Search not to offer"
+        }
+        if prefs.applePasswords, prefs.savesToApplePasswords {
+            return "New accounts go to Apple Passwords after you confirm"
         }
         return "Asked once per site, never again for a site you refuse"
     }
@@ -2282,31 +2299,44 @@ struct Pill: View {
     let title: String
     var filled = false
     var tint: Color = Palette.ink
+    /// In Liquid Glass, for a line with no ground of its own (LittleGlass).
+    var glass = false
     let action: () -> Void
 
     @State private var hovering = false
 
-    init(_ title: String, filled: Bool = false, tint: Color = Palette.ink, action: @escaping () -> Void) {
+    init(_ title: String, filled: Bool = false, tint: Color = Palette.ink, glass: Bool = false, action: @escaping () -> Void) {
         self.title = title
         self.filled = filled
         self.tint = tint
+        self.glass = glass
         self.action = action
     }
 
     var body: some View {
         Button(action: action) {
-            Text(title)
-                .font(.system(size: 11.5))
-                .foregroundStyle(filled ? Palette.ground : tint)
-                .padding(.horizontal, 10)
-                .padding(.vertical, 5)
-                .background(filled ? Palette.ink : (hovering ? Palette.hover : Palette.ground), in: Capsule())
-                .overlay(Capsule().strokeBorder(filled ? .clear : Palette.hairline, lineWidth: 1))
-                .contentShape(Capsule())
+            if glass {
+                label
+                    .background(hovering ? Palette.hover : .clear, in: Capsule())
+                    .modifier(LittleGlass.Capsuled())
+            } else {
+                label
+                    .background(filled ? Palette.ink : (hovering ? Palette.hover : Palette.ground), in: Capsule())
+                    .overlay(Capsule().strokeBorder(filled ? .clear : Palette.hairline, lineWidth: 1))
+            }
         }
         .buttonStyle(.plain)
         .onHover { hovering = $0 }
         .animation(Motion.quick, value: hovering)
+    }
+
+    private var label: some View {
+        Text(title)
+            .font(.system(size: 11.5))
+            .foregroundStyle(filled ? Palette.ground : tint)
+            .padding(.horizontal, 10)
+            .padding(.vertical, 5)
+            .contentShape(Capsule())
     }
 }
 
