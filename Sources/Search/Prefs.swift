@@ -410,6 +410,9 @@ final class Preferences: ObservableObject {
     @Published var roomyTabs: Bool {
         didSet { store.set(roomyTabs, forKey: "sidebar.roomy") }
     }
+    @Published var showsGroupColourBelowTabs: Bool {
+        didSet { store.set(showsGroupColourBelowTabs, forKey: "tabs.groupColourBelow") }
+    }
     /// With Roomier tabs, the pinned squares grow with the rows (idea 1383);
     /// turned off, roomy rows keep the usual squares, as in Arc, for a small
     /// screen (idea 1484). On unless turned off: no line reads as on.
@@ -431,6 +434,18 @@ final class Preferences: ObservableObject {
     /// unless asked for.
     @Published var evenHelm: Bool {
         didSet { store.set(evenHelm, forKey: "sidebar.evenHelm") }
+    }
+    /// The empty column under the tabs no longer moves the window: a press
+    /// there that slips a little is still a click, the window stays put, and
+    /// the window moves by its top band only (#2475). Off unless asked for.
+    @Published var columnStill: Bool {
+        didSet { store.set(columnStill, forKey: "sidebar.still") }
+    }
+    /// ⌘ and a mouse wheel's notch zoom the page in or out, as ⌘+ and ⌘−
+    /// do (#2451). A trackpad pinches instead and is left alone. Off unless
+    /// asked for: maps and design tools take ⌘ and the wheel themselves.
+    @Published var wheelZoom: Bool {
+        didSet { store.set(wheelZoom, forKey: "wheel.zoom") }
     }
     @Published var extensionsAtAddress: Bool {
         didSet { store.set(extensionsAtAddress, forKey: "extensions.atAddress") }
@@ -537,8 +552,15 @@ final class Preferences: ObservableObject {
         didSet { store.set(narrowed, forKey: "sidebar.narrowed") }
     }
     /// The strip it narrows to: the column of icons, without back, forward
-    /// and reload, its buttons where Buttons at the top puts them.
+    /// and reload unless stripHelm asks for them, its buttons where Buttons
+    /// at the top puts them.
     var narrowStrip: Bool { sidebar && !sideIcons && narrowsToIcons && narrowed }
+    /// Back, forward and reload one above the other under the lights in that
+    /// strip too, as icons only has them; off, they stay on their keys
+    /// (X, 15 Dec). Off unless asked for.
+    @Published var stripHelm: Bool {
+        didSet { store.set(stripHelm, forKey: "sidebar.narrowIcons.helm") }
+    }
     /// Whether the column is showing as icons now: down a side, and asked
     /// for, or pulled narrow enough to become the strip.
     var iconColumn: Bool { sidebar && sideIcons && !iconsOpened || narrowStrip }
@@ -1416,7 +1438,7 @@ final class Preferences: ObservableObject {
     /// and coming back shows it (see Browser.peekInFront). Its page stays
     /// loaded while hidden, its video and sound paused (Browser.followPeek).
     /// A change to how a peek goes away, so off unless asked for. On, each
-    /// tab keeps its own peek (Peek.swift, parkedPeeks).
+    /// tab keeps its own peek stack (Peek.swift, parkedPeeks).
     @Published var peekStays: Bool {
         didSet { store.set(peekStays, forKey: "links.peek.stays") }
     }
@@ -1792,6 +1814,10 @@ final class Preferences: ObservableObject {
         didSet { store.set(spacesOnCommand, forKey: Preferences.spacesOnCommandKey) }
     }
     static let spacesOnCommandKey = "spaces.commandNumbers"
+    @Published var profileExtensions: Bool {
+        didSet { store.set(profileExtensions, forKey: "profiles.extensions") }
+    }
+
     /// Profiles in one window (see OneWindow.swift): a space of another
     /// profile, chosen, brings that profile's window into this one's place.
     /// Off unless asked for; turned off, the windows tucked away come out.
@@ -2110,9 +2136,12 @@ final class Preferences: ObservableObject {
         sideHides = store.bool(forKey: "sidebar.hides")
         slidesColumn = store.bool(forKey: Motion.slidesKey)
         roomyTabs = store.bool(forKey: "sidebar.roomy")
+        showsGroupColourBelowTabs = store.bool(forKey: "tabs.groupColourBelow")
         roomySquares = store.object(forKey: "sidebar.roomy.squares") as? Bool ?? true
         doorsUp = store.bool(forKey: "sidebar.doorsUp")
         evenHelm = store.bool(forKey: "sidebar.evenHelm")
+        columnStill = store.bool(forKey: "sidebar.still")
+        wheelZoom = store.bool(forKey: "wheel.zoom")
         extensionsAtAddress = store.bool(forKey: "extensions.atAddress")
         foldButton = store.bool(forKey: "sidebar.foldButton")
         sideIcons = store.bool(forKey: "sidebar.icons")
@@ -2122,6 +2151,7 @@ final class Preferences: ObservableObject {
         foldStaysPut = store.bool(forKey: "sidebar.foldStays")
         saysOpenedBehind = store.object(forKey: "fold.saysOpenedBehind") as? Bool ?? true
         narrowsToIcons = store.object(forKey: "sidebar.narrowIcons") as? Bool ?? true
+        stripHelm = store.bool(forKey: "sidebar.narrowIcons.helm")
         narrowed = store.bool(forKey: "sidebar.narrowed")
         // Built in, with no switch since 27 Nov 2026; a choice made before stands (see Retired).
         showsPlayer = Retired.on("sidebar.player", store)
@@ -2305,6 +2335,7 @@ final class Preferences: ObservableObject {
         welcomed = store.bool(forKey: "welcomed") || store.object(forKey: "glyph") != nil
         usesSpaces = store.bool(forKey: "spaces")
         spacesOnCommand = store.bool(forKey: Preferences.spacesOnCommandKey)
+        profileExtensions = store.bool(forKey: "profiles.extensions")
         profilesInOneWindow = store.bool(forKey: "profiles.oneWindow")
         listsPins = store.bool(forKey: "pins.list")
         // Built in, with no switch since 27 Nov 2026; a choice made before stands (see Retired).
@@ -2542,9 +2573,12 @@ final class Preferences: ObservableObject {
         take(\.sideHides, store.bool(forKey: "sidebar.hides"))
         take(\.slidesColumn, store.bool(forKey: Motion.slidesKey))
         take(\.roomyTabs, store.bool(forKey: "sidebar.roomy"))
+        take(\.showsGroupColourBelowTabs, store.bool(forKey: "tabs.groupColourBelow"))
         take(\.roomySquares, "sidebar.roomy.squares", store.object(forKey: "sidebar.roomy.squares") as? Bool, or: true)
         take(\.doorsUp, store.bool(forKey: "sidebar.doorsUp"))
         take(\.evenHelm, store.bool(forKey: "sidebar.evenHelm"))
+        take(\.columnStill, store.bool(forKey: "sidebar.still"))
+        take(\.wheelZoom, store.bool(forKey: "wheel.zoom"))
         take(\.extensionsAtAddress, store.bool(forKey: "extensions.atAddress"))
         take(\.foldButton, store.bool(forKey: "sidebar.foldButton"))
         // Read before sideIcons is taken: a layout taken as chosen clears it.
@@ -2555,6 +2589,7 @@ final class Preferences: ObservableObject {
         take(\.iconCrossInMiddle, store.bool(forKey: "sidebar.icons.crossMiddle"))
         take(\.foldStaysPut, store.bool(forKey: "sidebar.foldStays"))
         take(\.narrowsToIcons, store.object(forKey: "sidebar.narrowIcons") as? Bool ?? true)
+        take(\.stripHelm, store.bool(forKey: "sidebar.narrowIcons.helm"))
         take(\.narrowed, store.bool(forKey: "sidebar.narrowed"))
         take(\.sideWidth, "sidebar.width", (store.object(forKey: "sidebar.width") as? Double).map { CGFloat($0) }
             .flatMap { (Metrics.sideMin...Metrics.sideMax).contains($0) ? $0 : nil }, or: Metrics.side)

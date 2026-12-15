@@ -225,7 +225,7 @@ enum SettingsIndex {
               title: "Home background", detail: "Paint the blank tab: a colour, a gradient or your own picture",
               more: "Off by default. Drawn once and kept, so it costs nothing while you browse, and only the blank tab shows it. A picture you choose is copied inside Search; nothing leaves your Mac.",
               keys: ["home.theme", "home.theme.image", "home.tuning", "home.theme.behindSidebar"],
-              words: ["themes", "wallpaper", "background", "gradient", "colour", "color", "solid", "new tab", "image", "picture", "photo", "sidebar", "behind", "tab bar", "translucent"],
+              words: ["themes", "wallpaper", "background", "gradient", "colour", "color", "solid", "new tab", "image", "picture", "photo", "sidebar", "behind", "tab bar", "translucent", "field", "upper", "transparency", "see-through"],
               kind: .wide),
 
         // Appearance
@@ -382,6 +382,11 @@ enum SettingsIndex {
               more: "When the sidebar is pulled too narrow for them beside the window's buttons, back, forward and reload go down to a row of their own. Off, they sit together at its start; on, each sits in the middle of an equal share of it, 4 points apart as the pinned squares are, so where three pins fit in a row they line up over them. In full screen, with the window's buttons gone, they keep the top row and space out across it the same way, unless the sidebar button or Buttons at the top shares that row.",
               keys: ["sidebar.evenHelm"], words: ["evenly", "even", "spacing", "spaced", "equal", "centre", "center", "navigation", "buttons", "narrow"],
               advanced: true, within: "window.column"),
+        .init(id: "sidebar.still", group: "window", icon: "hand.raised",
+              title: "Move the window by its top only", detail: "The empty sidebar under the tabs no longer drags the window",
+              more: "Off, a press-drag anywhere empty in the sidebar moves the window, as a title bar does. On, only the band at the top with the window's buttons moves it; double-click and right-click under the tabs work as before.",
+              keys: ["sidebar.still"], words: ["drag", "move", "window", "misclick", "empty", "sidebar", "background", "title bar"],
+              advanced: true, within: "window.column"),
         .init(id: "extensions.atAddress", group: "tablook", icon: "puzzlepiece.extension",
               title: "Extensions at the address", detail: "Pinned extensions beside the address when they fit, in rows under it when they don't",
               keys: ["extensions.atAddress"], words: ["extensions", "pinned", "arc", "address", "grid", "rows", "toolbar"], advanced: true, within: "window.column"),
@@ -404,8 +409,13 @@ enum SettingsIndex {
               keys: ["sidebar.foldButton"], words: ["hide sidebar", "collapse", "toggle", "fold", "traffic lights", "safari", "arc"], advanced: true, within: "window.column"),
         .init(id: "sidebar.narrowIcons", group: "tablook", icon: "rectangle.leftthird.inset.filled",
               title: "Narrow to icons", detail: "Pull the sidebar past its narrowest and it turns into a strip of site icons",
-              more: "The strip keeps the space's colour and shows letters or icons as the tabs do. Back, forward and reload stay on their keys. Pull its edge back out, or press ⌘S, for titles again.",
+              more: "The strip keeps the space's colour and shows letters or icons as the tabs do. Back, forward and reload stay on their keys, or under the window's buttons with the switch below. Pull its edge back out, or press ⌘S, for titles again.",
               keys: ["sidebar.narrowIcons"], words: ["collapse", "collapsed", "compact", "narrow", "thin", "strip", "icons only", "auto"], advanced: true, within: "window.column"),
+        .init(id: "sidebar.narrowIcons.helm", group: "tablook", icon: "arrow.clockwise",
+              title: "Back, forward and reload in the strip", detail: "One above the other under the window's buttons, as with icons only",
+              more: "Off, the strip of icons leaves them out and they stay on their keys: ⌘[, ⌘] and ⌘R. With the address bar above the page, they're there instead.",
+              keys: ["sidebar.narrowIcons.helm"], words: ["back", "forward", "reload", "refresh", "navigation", "buttons", "strip", "narrow", "icons only", "collapsed"],
+              advanced: true, within: "window.column"),
         .init(id: "sidebar.player", group: "tablook", icon: "play.circle",
               title: "What's playing in other tabs", detail: "At the foot of the sidebar, to pause it, play it again or go to it",
               more: "A tab playing sound while you're on another one shows above the sidebar's foot.",
@@ -588,6 +598,10 @@ enum SettingsIndex {
         .init(id: "tabs.shortcuts", group: "tabbar", icon: "command",
               title: "Show tab numbers while ⌘ is held", detail: "Which tab each ⌘1–9 selects; with a button per space, ⌃ numbers the spaces",
               keys: ["tabs.shortcuts"], words: ["numbers", "shortcut", "space numbers", "control"], advanced: true, within: "tabs.marks"),
+        .init(id: "tabs.groupColourBelow", group: "tabbar", icon: "rectangle.bottomthird.inset.filled",
+              title: "Show group colour below the last tab", detail: "In the sidebar, leave as much colour below the last tab as beside it",
+              keys: ["tabs.groupColourBelow"], words: ["tab groups", "color", "padding", "inset", "bottom", "spacing"],
+              advanced: true, within: "tabs.marks"),
         .init(id: "tabs.pullRequestStatus", group: "tabbar", icon: "arrow.triangle.branch",
               title: "Show GitHub pull request status on tabs", detail: "An icon beside the title for open, draft, merged or closed pull requests",
               more: "Read from the PR header on github.com. If the page doesn't identify the pull request and its state, no icon appears.",
@@ -794,8 +808,12 @@ enum SettingsIndex {
               words: ["spaces", "side by side", "tray", "bookmarks", "downloads", "settings", "history", "archive", "panel", "spread"], advanced: true, within: "spaces.extras"),
         .init(id: "profiles", group: "spaces", icon: "person.2",
               title: "Profiles", detail: "Spaces with their own sign-ins, history and bookmarks",
-              more: "In windows of their own, unless Profiles in one window is on. Extensions, passwords and settings are shared. The arrows beside each profile change their order, which the numbered shortcuts follow.",
+              more: "In windows of their own, unless Profiles in one window is on. Passwords and settings are shared. Extensions can be kept separate. The arrows beside each profile change their order, which the numbered shortcuts follow.",
               words: ["profile", "accounts", "work", "personal", "reorder", "order", "shortcuts", "rename", "delete", "remove", "manage"]),
+        .init(id: "profiles.extensions", group: "spaces", icon: "puzzlepiece.extension",
+              title: "Separate extensions by profile", detail: "Each profile has its own extensions and their data after you restart Search",
+              more: "Your current extensions stay in your first profile. Add the ones you want in each other profile in Settings › Extensions. Turn this off and restart to share the first profile’s extensions again. The other profiles keep their data.",
+              keys: ["profiles.extensions"], words: ["profiles", "extensions", "password manager", "work", "personal"], parent: "profiles"),
         .init(id: "profiles.oneWindow", group: "spaces", icon: "macwindow",
               title: "Profiles in one window", detail: "Every profile's spaces in one window, switched in place",
               more: "Choosing a space of another profile brings that profile's window into this one's place, so each keeps its own sign-ins. Closing it closes them all.",
@@ -1064,6 +1082,10 @@ enum SettingsIndex {
               title: "Smooth scrolling with a mouse wheel", detail: "Each notch of the wheel glides over a few frames, as in Chrome, instead of jumping",
               more: "A trackpad, and a mouse that scrolls smoothly on its own, are left as they are. With ⌘, ⌃ or ⌥ held a notch goes to the page as it comes, for zooming.",
               keys: ["wheel.smooth"], words: ["smooth scrolling", "mouse wheel", "notch", "logitech", "jumpy", "choppy", "chrome"], advanced: true, within: "mouse.habits"),
+        .init(id: "wheel.zoom", group: "mouse", icon: "plus.magnifyingglass",
+              title: "Zoom with ⌘ and the mouse wheel", detail: "Each notch with ⌘ held zooms the page in or out, as ⌘+ and ⌘− do",
+              more: "A trackpad pinches to zoom and is left as it is. Off, ⌘ and the wheel go to the page, which maps and design tools use themselves.",
+              keys: ["wheel.zoom"], words: ["zoom", "scroll", "mouse wheel", "command", "ctrl", "bigger", "smaller", "firefox"], advanced: true, within: "mouse.habits"),
         .init(id: "bookmarks.fromMenu", group: "mouse", icon: "contextualmenu.and.cursorarrow",
               title: "In the right-click menu", detail: "Bookmark This Tab or This Page, and Go to a selected address such as example.com",
               more: "Bookmark is the same as Bookmarks › Add This Page (⇧⌘B), for the tab you right-clicked; on a page already kept, Edit Bookmark… instead. Go to sits above Search with when the words selected are an address, or have one in them, and opens it in a new tab.",
@@ -1278,6 +1300,7 @@ enum SettingsIndex {
         case "pages.dusk": return prefs.look != .light || prefs.darkensPages
         case "inspector.dark": return prefs.look != .dark
         case "sidebar.roomy", "sidebar.player", "sidebar.doorsUp", "sidebar.foldButton", "sidebar.narrowIcons": return prefs.sidebar && !prefs.sideIcons
+        case "sidebar.narrowIcons.helm": return prefs.sidebar && !prefs.sideIcons && prefs.narrowsToIcons && !prefs.toolbar && prefs.helmDoors > 0
         // Above the page with the address, the doors aren't in the column;
         // one alone never goes down to a row of its own (it would under 116).
         case "sidebar.evenHelm": return prefs.sidebar && !prefs.sideIcons && !prefs.toolbar && prefs.helmDoors >= 2
@@ -1317,6 +1340,9 @@ enum SettingsIndex {
             return false
         case "toolbar.left", "tabs.compact": return !prefs.sidebar
         case "address.paneToolbars": return prefs.toolbar && prefs.splitView
+        case "profiles.extensions":
+            if #available(macOS 15.4, *) { return Profiles.shared.several || prefs.profileExtensions }
+            return false
         case "profiles.oneWindow": return Profiles.shared.several
         case "spaces.links", "links.ask", "spaces.buttons", "spaces.spread", "spaces.wrap", "spaces.heading", "pins.sameTab", "signins.manage": return prefs.usesSpaces
         case "spaces.dots", "spaces.plus": return prefs.showsSpaceButtons
@@ -1354,6 +1380,7 @@ enum SettingsIndex {
         case "bookmarks.extras": return "Only with the bookmarks bar shown"
         case "tabs.click": return "Only with titles in the column or tabs across the top"
         case "sidebar.roomy", "sidebar.doorsUp", "sidebar.foldButton", "sidebar.narrowIcons": return "Only with titles in the column"
+        case "sidebar.narrowIcons.helm": return "Only with Narrow to icons on and back, forward or reload beside the tabs"
         case "sidebar.evenHelm": return "Only with titles in the column and two or more of back, forward and reload in it"
         case "sidebar.roomy.squares": return "Only with Roomier tabs on and titles in the column"
         case "extensions.atAddress": return "Only with the address in the column"
@@ -1369,6 +1396,7 @@ enum SettingsIndex {
         case "icloud.erase": return "Only while Sync with iCloud is on"
         case "tabs.clickKeepsName": return "Only with the address bar always shown, titles in the column or tabs across the top, and Double click to rename off"
         case "tabs.clickRenames": return "Only with titles in the column or tabs across the top"
+        case "profiles.extensions": return "Needs macOS 15.4 or later and more than one profile"
         case "profiles.oneWindow": return "Only with more than one profile"
         case "spaces.links", "links.ask", "spaces.buttons", "spaces.spread", "spaces.wrap", "spaces.heading", "pins.sameTab", "signins.manage": return "Only with Spaces on"
         case "spaces.dots", "spaces.plus": return "Only with One button per space on"
@@ -1646,6 +1674,7 @@ extension SettingsIndex {
             "links.show": prefs.showsLinks,
             "float.flicks": prefs.floatFlicks,
             "arc": prefs.looksLikeArc,
+            "profiles.extensions": prefs.profileExtensions,
             "profiles.oneWindow": prefs.profilesInOneWindow,
             "tabs.privateWindow": prefs.privateTabsInSeparateWindow,
             "tabs.newPrivate": prefs.newTabsArePrivate,
@@ -1747,6 +1776,9 @@ extension SettingsIndex {
         case "window.menuBarOver":
             guard let on = value as? Bool else { return false }
             prefs.menuBarOverPage = on
+        case "profiles.extensions":
+            guard #available(macOS 15.4, *), let on = value as? Bool else { return false }
+            prefs.profileExtensions = on
         case "profiles.oneWindow":
             guard let on = value as? Bool else { return false }
             prefs.profilesInOneWindow = on

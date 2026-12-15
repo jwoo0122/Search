@@ -84,6 +84,18 @@ struct SideBar: View {
     @State private var folderDrop: PinTree.Place?
     /// Where a folder carried by its heading would go (PinTree.folderPlace).
     @State private var folderMove: PinTree.FolderPlace?
+    @State private var insertion: RowPlacement?
+    @State private var arrangingRows = false
+    @State private var liftedGroup: UUID?
+    @State private var arrangingFolders = false
+    // On a long run, six extra points per row could carry the row under
+    // the mouse right out of the scroll window. Bound the total travel.
+    private var rowGap: CGFloat {
+        arrangingRows ? Self.gap + min(6, 36 / CGFloat(max(1, browser.tabs.count + browser.tabGroups.count))) : Self.gap
+    }
+    private var folderGap: CGFloat {
+        arrangingFolders || folderDrop != nil ? Self.gap + min(6, 14 / CGFloat(max(1, browser.listedPins.count + browser.pinFolders.count))) : Self.gap
+    }
     /// Whether this space's rows fit under the pins without scrolling: set
     /// only when the answer changes, from the room under the pins and what
     /// the rows add up to, which are kept where changing them draws nothing.
@@ -133,12 +145,16 @@ struct SideBar: View {
     /// titles are open: the icons' own, so nothing moves down the column.
     private var laidRoom: CGFloat { (titled ? Metrics.iconColumn : width) - 20 }
     /// The strip the column narrows to (Preferences.narrowStrip): icons
-    /// only without back, forward and reload, and its edge still there to
-    /// pull it back out.
+    /// only without back, forward and reload unless Settings asks for them
+    /// (stripHelm), and its edge still there to pull it back out.
     private var strip: Bool { prefs.narrowStrip }
     /// The strip's buttons under the lights, before the pins, with Buttons
     /// at the top; otherwise at its foot, after the tabs.
     private var stripUp: Bool { strip && prefs.doorsUp }
+    /// Back, forward and reload one above the other under the lights: with
+    /// icons only, and in the strip when Settings asks (stripHelm); not with
+    /// them up above the page with the address.
+    private var iconHelm: Bool { (!strip || prefs.stripHelm) && !prefs.toolbar }
     /// The foot's doors one above the other, and the margin under them.
     private var stackedDoors: CGFloat {
         let counted = CGFloat(SideFoot.doors(prefs, browser.gauge, hanging: browser.downloadsHanging, spaces: SpaceButtons.count(for: browser), dot: browser.showsSpaces)) * 28 + 8
@@ -155,8 +171,7 @@ struct SideBar: View {
     /// three doors under it.
     private var top: CGFloat {
         !icons ? Metrics.strip + (helmBelow ? SideBar.helmRow : 0)
-            : !strip ? lightsBand + (prefs.toolbar ? 0 : Metrics.helmDoors(prefs) + 8)
-            : lightsBand + (stripUp ? stackedDoors : 0)
+            : lightsBand + (iconHelm ? Metrics.helmDoors(prefs) + 8 : 0) + (stripUp ? stackedDoors : 0)
     }
     private var innerEdge: Alignment { onRight ? .leading : .trailing }
 
@@ -321,7 +336,7 @@ struct SideBar: View {
             // there — under the tabs, between groups, the band at the top,
             // round the foot's buttons — brings up the column's menu.
             DragStrip(reserved: 0, below: browser.makingSpace ? .greatestFiniteMagnitude : rowsEnd, onDoubleClick: { browser.newTabByHand() },
-                      menu: browser.makingSpace ? nil : columnMenu)
+                      menu: browser.makingSpace ? nil : columnMenu, moves: !browser.prefs.columnStill)
 
             // The band the lights sit in is this mode's title bar: the window
             // is dragged by it and a double-click fills the screen with it,
@@ -332,12 +347,12 @@ struct SideBar: View {
             if icons {
                 DragStrip(menu: columnMenu)
                     .frame(height: lightsBand)
-                    .overlay { if browser.ownLightsShown { FullScreenLights(vertical: true) } }
+                    .overlay { if browser.ownLights { FullScreenLights(vertical: true) } }
             } else {
                 HStack(spacing: 0) {
                     DragStrip(menu: columnMenu)
                         .frame(width: 10 + lights)
-                        .overlay { if browser.ownLightsShown { FullScreenLights(vertical: false) } }
+                        .overlay { if browser.ownLights { FullScreenLights(vertical: false) } }
                     // Back, forward and reload's, as tall as they are: above
                     // and below them the band is still title bar.
                     DragStrip(reserved: SideBar.foldDoor(fold) + rowHelm, band: 30, menu: columnMenu)
@@ -357,9 +372,7 @@ struct SideBar: View {
                     // The lights stacked in their band (Lights, vertical),
                     // the three doors one above the other under them.
                     Color.clear.frame(height: lightsBand)
-                    if stripUp {
-                        foot
-                    } else if !strip, !prefs.toolbar {
+                    if iconHelm {
                         // Opened over the page from the icons, the doors keep
                         // their column: they move neither across nor down as
                         // the titles come (idea 1604).
@@ -367,6 +380,7 @@ struct SideBar: View {
                             .frame(maxWidth: titled ? Metrics.iconColumn - 20 : .infinity)
                             .padding(.bottom, 8)
                     }
+                    if stripUp { foot }
                 } else {
                     HStack(spacing: 0) {
                         Color.clear.frame(width: lights)
@@ -482,11 +496,21 @@ struct SideBar: View {
                 }
                 // A newer Search waiting: "Update ready" and Restart, just
                 // above the doors (UpdateNotice).
+                // With icons only, a tile of its own, as wide as the tabs'.
                 if updateHere {
-                    UpdateNoticeRow(prefs: prefs)
-                        .padding(.horizontal, 10)
-                        .padding(.bottom, SideBar.playerGap)
-                        .transition(.opacity)
+                    Group {
+                        if icons {
+                            HStack(spacing: 0) {
+                                UpdateNoticeTile(prefs: prefs)
+                                if titled { Spacer(minLength: 0) }
+                            }
+                        } else {
+                            UpdateNoticeRow(prefs: prefs)
+                        }
+                    }
+                    .padding(.horizontal, 10)
+                    .padding(.bottom, SideBar.playerGap)
+                    .transition(.opacity)
                 }
                 // Up from under the column's edge as the top goes, with the
                 // rows' end: moved, not resized, as the edge held resizes it
@@ -1041,8 +1065,15 @@ struct SideBar: View {
     }
 
     private func refit() {
+        // Switching from stack to scroll (or back) replaces the recognizer.
+        guard !arrangingRows && !arrangingFolders else { return }
         let now = max(room.needed, room.drawn) <= room.height
-        if now, room.height.isFinite { room.fitted = (browser.activeID, room.height) }
+        // Only once the rows have been measured: a column made anew (back
+        // from a video's full screen, which takes it away) has its room
+        // before its rows, and "fitted" then, with nothing in it, kept the
+        // scroll that took over at the top of the list rather than on the
+        // tab in front (see the scroll's onAppear).
+        if now, room.height.isFinite, room.drawn > 0 { room.fitted = (browser.activeID, room.height) }
         if Store.testing { SideBar.measured = ["room": room.height, "needed": room.needed, "drawn": room.drawn, "fits": now ? 1 : 0] }
         if fits != now { fits = now }
     }
@@ -1119,16 +1150,16 @@ struct SideBar: View {
             // the swipe fell behind them.
             GeometryReader { geo in
                 let room = geo.size.height
-                let whole = lines.last.map { $0.y + $0.height } ?? 0
+                let whole = lines.last?.bottom ?? 0
                 let front = lines.first { $0.front }
                 let centred = front.map { min(max(0, $0.y + $0.height / 2 - room / 2), max(0, whole - room)) } ?? 0
                 let scrolled = at ?? centred
-                let shown = lines.filter { $0.y + $0.height >= scrolled && $0.y <= scrolled + room }
+                let shown = lines.filter { $0.bottom >= scrolled && $0.y <= scrolled + room }
                 let _ = { browser.mapScrolled[space] = centred }()
                 VStack(alignment: .leading, spacing: 0) {
                     ForEach(shown) { line in
                         previewLine(line, row: row, pill: pill)
-                            .padding(.bottom, line.after)
+                            .padding(.bottom, line.inset + line.after)
                     }
                 }
                 .offset(y: (shown.first?.y ?? 0) - scrolled)
@@ -1159,8 +1190,11 @@ struct SideBar: View {
         let kind: Kind
         let y: CGFloat
         let height: CGFloat
-        let after: CGFloat
+        var after: CGFloat
         let front: Bool
+        // Part of the wash, not the tab: keep the scroll centred on the tab itself.
+        var inset: CGFloat = 0
+        var bottom: CGFloat { y + height + inset }
     }
 
     private struct PreviewTint: Identifiable {
@@ -1205,8 +1239,12 @@ struct SideBar: View {
             for tab in drawn.tabs {
                 add(tab.id, .tab(tab, group: drawn.group), lines(tab) * rowHeight, front: tab.id == front)
             }
-            if let colour = drawn.group.colour, let last = out.last {
-                tints.append(PreviewTint(id: drawn.group.id, colour: colour, top: top, bottom: last.y + last.height))
+            if let colour = drawn.group.colour {
+                let last = out.count - 1
+                let inset = groupBottomInset(drawn.group, hasRows: !drawn.tabs.isEmpty)
+                out[last].inset = inset
+                y += inset
+                tints.append(PreviewTint(id: drawn.group.id, colour: colour, top: top, bottom: out[last].bottom))
             }
         }
         if keeps { add("keep", .keep, KeepLine.height) }
@@ -1215,7 +1253,7 @@ struct SideBar: View {
         // The row that makes another, with its gap above it (newTab).
         if newTabAtFoot {
             if let last = out.last {
-                out[out.count - 1] = PreviewLine(id: last.id, kind: last.kind, y: last.y, height: last.height, after: 0, front: last.front)
+                out[out.count - 1].after = 0
                 y -= last.after
             }
             add("new-tab", .newTab, rowHeight + SideBar.gap, after: 0)
@@ -1311,7 +1349,10 @@ struct SideBar: View {
         // of them under its heading, and the gap after it.
         let headings = CGFloat(grouped.count) * (heading + SideBar.gap)
             + CGFloat(grouped.filter(\.isEmpty).count) * SideBar.gap
-        let loose = CGFloat(rows.count) * (rowHeight + SideBar.gap) + CGFloat(pairs) * rowHeight + headings
+        let insets = zip(browser.tabGroups, grouped).reduce(CGFloat.zero) {
+            $0 + groupBottomInset($1.0, hasRows: !$1.1.isEmpty)
+        }
+        let loose = CGFloat(rows.count) * (rowHeight + SideBar.gap) + CGFloat(pairs) * rowHeight + headings + insets
         return listBlock + loose + (prefs.hidesNewTabRow ? 0 : rowHeight) + 8
     }
 
@@ -1386,11 +1427,11 @@ struct SideBar: View {
     /// Each row's place down the column, the gap under it included: a pair
     /// stands as two lines (see Carried), or one with its pages side by
     /// side (Preferences.splitsInOneLine). Worked out once for the list.
-    private func steps(_ rows: [Tab]) -> [CGFloat] {
+    private func steps(_ rows: [Tab], gap: CGFloat = SideBar.gap) -> [CGFloat] {
         let pairs = prefs.splitView && !prefs.splitsInOneLine
             ? Dictionary(browser.splits.filter { $0.left != $0.right }.map { ($0.left, $0.tabs.count) }, uniquingKeysWith: { first, _ in first })
             : [:]
-        return rows.map { rowHeight * CGFloat(pairs[$0.id] ?? 1) + SideBar.gap }
+        return rows.map { rowHeight * CGFloat(pairs[$0.id] ?? 1) + gap }
     }
 
     // MARK: - the pinned squares
@@ -1574,69 +1615,44 @@ struct SideBar: View {
         let heading = PinFolderHeading.height(prefs, compact: icons)
         let lineSteps = lines.map { line -> CGFloat in
             switch line {
-            case .folder: return heading + SideBar.gap
+            case .folder: return heading + folderGap
             case .pin(let tab, _):
                 let lines = prefs.splitsInOneLine ? 1 : browser.split(for: tab)?.tabs.count ?? 1
-                return rowHeight * CGFloat(lines) + SideBar.gap
-            case .item: return rowHeight + SideBar.gap
+                return rowHeight * CGFloat(lines) + folderGap
+            case .item: return rowHeight + folderGap
             }
         }
         let drop = folderDrop
         let move = folderMove
-        let moveMark = Self.folderMoveMark(move, lines: lines)
-        return VStack(spacing: SideBar.gap) {
+        let mark = Self.folderMark(pin: drop, folder: move, lines: lines)
+        return VStack(spacing: folderGap) {
             ForEach(Array(lines.enumerated()), id: \.element.id) { index, line in
-                switch line {
-                case .folder(let folder, let depth):
-                    PinFolderHeading(browser: browser, prefs: prefs, folder: folder, depth: depth, compact: icons,
-                                     target: (drop?.folder == folder.id && drop?.anchor == nil)
-                                        || (move != nil && move?.parent == folder.id && move?.before == nil))
-                        .overlay(alignment: moveMark?.after == true ? .bottom : .top) {
-                            if let moveMark, moveMark.id == folder.id {
-                                PinFolderMark().offset(y: (moveMark.after ? 1 : -1) * (SideBar.gap / 2 + 1))
-                            }
-                        }
-                        .onGeometryChange(for: CGRect.self, of: { $0.frame(in: .named("listed")) }) { [pinLineFrames] in
-                            pinLineFrames.rects[folder.id] = $0
-                            if Store.testing { SideBar.drawnPinFrames[folder.id] = $0 }
-                        }
-                        // Carried by its heading, as a pinned row is, and put
-                        // down where let go: into a folder, out of one, or
-                        // before another (PinTree.folderPlace).
-                        .modifier(Carried(index: index, steps: lineSteps, vertical: true, space: "listed",
-                                          cross: { folderMoveCross(folder, $0) },
-                                          land: { folderMoveLand(folder, $0) }) { _ in })
-                case .item(let item, _, let depth):
-                    // A live folder's post: opened, never carried.
-                    FeedItemRow(browser: browser, prefs: prefs, item: item, depth: depth, compact: icons)
-                        .onGeometryChange(for: CGRect.self, of: { $0.frame(in: .named("listed")) }) { [pinLineFrames] in
-                            pinLineFrames.rects[item.id] = $0
-                        }
-                case .pin(let tab, let depth):
-                    // A split pinned whole as a split, as among the tabs.
-                    rowItem(tab, tabs: browser.tabs, splits: browser.splits, activeID: browser.activeID,
-                            interactive: true, pill: pill, close: { browser.close(tab) })
-                        .padding(.leading, icons ? 0 : CGFloat(depth) * PinFolderHeading.indent)
-                    .overlay(alignment: drop?.after == true ? .bottom : .top) {
-                        if let drop, drop.anchor == tab.id {
-                            PinFolderMark().offset(y: (drop.after ? 1 : -1) * (SideBar.gap / 2 + 1))
-                        }
+                Group {
+                    switch line {
+                    case .folder(let folder, let depth):
+                        PinFolderHeading(browser: browser, prefs: prefs, folder: folder, depth: depth, compact: icons,
+                                         target: (drop?.folder == folder.id && drop?.anchor == nil)
+                                            || (move?.parent == folder.id && move?.before == nil))
+                            .modifier(Carried(index: index, steps: lineSteps, vertical: true, space: "listed",
+                                              cross: { folderMoveCross(folder, $0) }, land: { folderMoveLand(folder, $0) },
+                                              holding: holdFolders, cancelsOnEscape: true, heading: folder.name,
+                                              editingHeading: browser.editingPinFolder == folder.id) { _ in })
+                    case .item(let item, _, let depth):
+                        FeedItemRow(browser: browser, prefs: prefs, item: item, depth: depth, compact: icons)
+                    case .pin(let tab, let depth):
+                        rowItem(tab, tabs: browser.tabs, splits: browser.splits, activeID: browser.activeID,
+                                interactive: true, pill: pill, close: { browser.close(tab) })
+                            .padding(.leading, icons ? 0 : CGFloat(depth) * PinFolderHeading.indent)
+                            .modifier(Carried(index: index, steps: lineSteps, vertical: true, space: "listed", tab: tab,
+                                              cross: { folderCross(tab, $0) }, land: { folderLand(tab, $0) },
+                                              faded: crossing?.tab == tab.id, holding: holdFolders,
+                                              cancelsOnEscape: true) { _ in })
                     }
-                    .overlay(alignment: moveMark?.after == true ? .bottom : .top) {
-                        if let moveMark, moveMark.id == tab.id {
-                            PinFolderMark().offset(y: (moveMark.after ? 1 : -1) * (SideBar.gap / 2 + 1))
-                        }
-                    }
-                    .onGeometryChange(for: CGRect.self, of: { $0.frame(in: .named("listed")) }) { [pinLineFrames] in
-                        pinLineFrames.rects[tab.id] = $0
-                        if Store.testing { SideBar.drawnPinFrames[tab.id] = $0 }
-                    }
-                    // Carried as rows are, but put down only where let go:
-                    // its place among the lines is no place in the row.
-                    .modifier(Carried(index: index, steps: lineSteps, vertical: true,
-                                      space: "listed",
-                                      cross: { folderCross(tab, $0) },
-                                      land: { folderLand(tab, $0) }, faded: crossing?.tab == tab.id) { _ in })
+                }
+                .modifier(RowDropMark(line: mark, id: line.id, compact: icons, gap: folderGap))
+                .onGeometryChange(for: CGRect.self, of: { $0.frame(in: .named("listed")) }) { [pinLineFrames] rect in
+                    pinLineFrames.rects[line.id] = rect
+                    if Store.testing { SideBar.drawnPinFrames[line.id] = rect }
                 }
             }
         }
@@ -1657,7 +1673,8 @@ struct SideBar: View {
     private func measuredPinLines() -> (lines: [(line: PinTree.Line, frame: CGRect)], folders: [UUID: UUID?]) {
         let lines = browser.pinRowLines()
         let measured = lines.compactMap { line -> (line: PinTree.Line, frame: CGRect)? in
-            guard let rect = pinLineFrames.rects[line.id] else { return nil }
+            guard let drawn = pinLineFrames.rects[line.id] else { return nil }
+            let rect = drawn.insetBy(dx: 0, dy: -folderGap / 2)
             switch line {
             case .folder(let folder, let depth): return (.folder(folder, depth: depth), rect)
             case .pin(let tab, let depth): return (.pin(tab.id, depth: depth), rect)
@@ -1669,20 +1686,26 @@ struct SideBar: View {
         return (measured, folders)
     }
 
-    /// Where the mark for a carried folder goes: over the folder it would
-    /// go before; going last at the top, over the first pin there, or under
-    /// the last line. Into a folder, that folder's heading is lit instead.
-    static func folderMoveMark(_ place: PinTree.FolderPlace?, lines: [PinRowLine]) -> (id: UUID, after: Bool)? {
-        guard let place else { return nil }
-        if let before = place.before { return (before, false) }
-        guard place.parent == nil else { return nil }
-        if let top = lines.first(where: { if case .pin(_, 0) = $0 { return true }; return false }) { return (top.id, false) }
-        return lines.last.map { ($0.id, true) }
+    /// At a level, folders come before pins. On a folded folder the mark
+    /// sits under its heading, indented, even when no child is visible.
+    static func folderMark(pin: PinTree.Place?, folder: PinTree.FolderPlace?, lines: [PinRowLine]) -> DropLine? {
+        guard pin != nil || folder != nil else { return nil }
+        if let anchor = folder?.before ?? pin?.anchor, let line = lines.first(where: { $0.id == anchor }) {
+            return DropLine(id: anchor, after: pin?.after == true, depth: line.depth)
+        }
+        let parent = (folder?.parent ?? pin?.folder).flatMap { id in lines.firstIndex { $0.id == id } }
+        let depth = parent.map { lines[$0].depth + 1 } ?? 0
+        let children = lines.dropFirst(parent.map { $0 + 1 } ?? 0).prefix { $0.depth >= depth }
+        if folder != nil, let pin = children.first(where: { if case .pin(_, depth) = $0 { return true }; return false }) {
+            return DropLine(id: pin.id, after: false, depth: depth)
+        }
+        return (children.last ?? parent.map { lines[$0] }).map { DropLine(id: $0.id, after: true, depth: depth) }
     }
 
     /// A folder carried by its heading: the place it would go. It stays
     /// among the pinned rows, so no other block takes it.
     private func folderMoveCross(_ folder: PinFolder, _ point: CGPoint) -> Bool {
+        guard point.x >= 0 && point.x <= width - 20 else { folderMove = nil; return true }
         let measured = measuredPinLines()
         let place = PinTree.folderPlace(y: point.y, lines: measured.lines, folders: browser.pinFolders,
                                         pinFolder: measured.folders, carrying: folder.id)
@@ -1705,6 +1728,11 @@ struct SideBar: View {
     /// A pinned row carried among the folders: over another block, that
     /// block's; here, the place it would go.
     private func folderCross(_ tab: Tab, _ point: CGPoint) -> Bool {
+        guard point.x >= 0 && point.x <= width - 20 else {
+            _ = land(tab, nil)
+            showFolderDrop(nil)
+            return true
+        }
         if cross(tab, point, from: .listed) {
             showFolderDrop(nil)
             return true
@@ -1787,7 +1815,7 @@ struct SideBar: View {
         var plan = ColumnPlan()
         var y: CGFloat = 0
         func add(_ id: AnyHashable, _ kind: ColumnPlan.Unit.Kind, _ height: CGFloat) {
-            if !plan.units.isEmpty { y += SideBar.gap }
+            if !plan.units.isEmpty { y += rowGap }
             plan.units.append(ColumnPlan.Unit(id: id, kind: kind, y: y, height: height))
             y += height
         }
@@ -1796,11 +1824,12 @@ struct SideBar: View {
             for group in browser.tabGroups {
                 let members = browser.visibleTabs(in: group)
                 let ghost = crossing?.target == .group(group.id) ? crossingTab : nil
-                let lines = steps(members) + (ghost != nil ? [rowHeight + SideBar.gap] : [])
+                let lines = steps(members, gap: rowGap) + (ghost != nil ? [rowHeight + rowGap] : [])
                 // Its heading, the gap under it and its rows, each a gap
                 // apart: an empty stack of rows still has the gap before it.
                 add(group.id, .group(group, members: members, ghost: ghost),
-                    heading + SideBar.gap + max(0, lines.reduce(0, +) - SideBar.gap))
+                    heading + rowGap + max(0, lines.reduce(0, +) - rowGap)
+                        + groupBottomInset(group, hasRows: !lines.isEmpty))
             }
         }
         // Under the groups: Clear keeps them, as it keeps the pins, so
@@ -1812,8 +1841,8 @@ struct SideBar: View {
         // on Top (Browser.placeForNew): under the groups and the line.
         if newTabOnTop { add("new-tab", .newTab, rowHeight) }
         let ghost = ghostPlace
-        plan.steps = steps(loose)
-        plan.looseTop = plan.units.isEmpty ? 0 : y + SideBar.gap
+        plan.steps = steps(loose, gap: rowGap)
+        plan.looseTop = plan.units.isEmpty ? 0 : y + rowGap
         for (index, tab) in loose.enumerated() {
             if ghost == index, let carried = crossingTab { add("ghost", .ghost(carried), ghostHeight(carried)) }
             // Under each tab's row key, not its id: another space's tabs
@@ -1824,7 +1853,7 @@ struct SideBar: View {
             // was, and no tab has to move for it until it is let go.
             let carrying = ghost != nil && crossing?.tab == tab.id
             add(key, .row(LooseRow(id: key, index: index, tab: tab)),
-                carrying ? 0 : plan.steps[index] - SideBar.gap)
+                carrying ? 0 : plan.steps[index] - rowGap)
         }
         if let ghost, ghost >= loose.count, let carried = crossingTab { add("ghost", .ghost(carried), ghostHeight(carried)) }
         plan.total = y
@@ -1843,9 +1872,9 @@ struct SideBar: View {
                 return CGRect(x: 0, y: unit.y, width: 1, height: unit.height)
             case .group(_, let members, _):
                 guard let at = members.firstIndex(where: { $0.id == id }) else { continue }
-                let places = steps(members)
-                let top = unit.y + heading + SideBar.gap + places.prefix(at).reduce(0, +)
-                return CGRect(x: 0, y: top, width: 1, height: places[at] - SideBar.gap)
+                let places = steps(members, gap: rowGap)
+                let top = unit.y + heading + rowGap + places.prefix(at).reduce(0, +)
+                return CGRect(x: 0, y: top, width: 1, height: places[at] - rowGap)
             default:
                 continue
             }
@@ -1885,6 +1914,7 @@ struct SideBar: View {
                 } else {
                     columnUnit(unit, plan: plan)
                         .alignmentGuide(.top) { _ in -unit.y }
+                        .zIndex(liftedGroup.map { unit.id == AnyHashable($0) } == true ? 1 : 0)
                 }
             }
             // Where the scroll goes for the tab in front (scroll): its rows
@@ -1979,10 +2009,10 @@ struct SideBar: View {
             switch unit.kind {
             case .group(let group, let members, _):
                 groups[group.id] = GroupDropFrame(group: group.id, rect: CGRect(x: 0, y: unit.y, width: width, height: heading))
-                var y = unit.y + heading + SideBar.gap
-                for (member, place) in zip(members, steps(members)) {
+                var y = unit.y + heading + rowGap
+                for (member, place) in zip(members, steps(members, gap: rowGap)) {
                     groups[member.id] = GroupDropFrame(group: group.id, tab: member.id,
-                                                       rect: CGRect(x: 0, y: y, width: width, height: place - SideBar.gap))
+                                                       rect: CGRect(x: 0, y: y, width: width, height: place - rowGap))
                     y += place
                 }
             case .row(let row):
@@ -2016,6 +2046,9 @@ struct SideBar: View {
             newTabButton
         case .ghost(let carried):
             RowGhost(tab: carried, height: rowHeight, size: prefs.sideTitle)
+                .overlay(alignment: .top) {
+                    Capsule().fill(Color.accentColor).frame(height: 2).padding(.horizontal, 4).allowsHitTesting(false)
+                }
         case .row(let row):
             looseRow(row, steps: plan.steps, place: unit.y)
         }
@@ -2023,11 +2056,13 @@ struct SideBar: View {
 
     /// A group of the column: its heading and its tabs, on its wash.
     private func groupBlock(_ group: TabGroup, members: [Tab], ghost: Tab?) -> some View {
-        VStack(spacing: SideBar.gap) {
+        VStack(spacing: rowGap) {
             // Its drop frame worked out from the plan (dropFrames), not read.
             GroupHeading(browser: browser, group: group, compact: icons)
+                .modifier(RowDropMark(line: insertion?.line, id: group.id, compact: icons))
             groupRows(group, members: members, ghost: ghost)
         }
+        .padding(.bottom, groupBottomInset(group, hasRows: !members.isEmpty || ghost != nil))
         .background(alignment: .top) {
             groupWash(group.colour)
                 .frame(height: members.isEmpty && ghost == nil
@@ -2043,6 +2078,9 @@ struct SideBar: View {
         return rowItem(tab, tabs: browser.tabs, splits: browser.splits,
                        activeID: browser.activeID, interactive: true, pill: pill,
                        close: { browser.close(tab) })
+            // Draw against the row's own top, before Carried replaces that
+            // guide with the column offset to position it in the outer stack.
+            .modifier(RowDropMark(line: insertion?.line, id: tab.id, compact: icons))
             // Positions here are among the loose rows; the pinned block
             // sits in front of them in the real list.
             .modifier(Carried(index: index, steps: looseSteps, vertical: true,
@@ -2051,7 +2089,8 @@ struct SideBar: View {
                               outside: { lifted in browser.dragOut(tab, at: TabDrag.shared.pointer(in: browser), tearing: lifted) }, browser: browser, tab: tab,
                               cross: { cross(tab, $0, from: .rows) },
                               land: { land(tab, $0) }, faded: !ghosted && crossing?.tab == tab.id,
-                              showPlace: { showPlace(tab, $0, among: index) }, place: place) {
+                               showPlace: { showPlace(tab, $0, among: index) }, holding: holdRows, place: place,
+                               placement: rowPlacement(tab: tab)) {
                 if prefs.usesTabGroups {
                     browser.move(tab, within: nil, to: $0)
                 } else {
@@ -2073,6 +2112,38 @@ struct SideBar: View {
         guard prefs.usesTabGroups, tab.pin == nil else { return nil }
         return GroupDropFrames.resolve(point, frames: dropFrames().groups, groups: browser.tabGroups,
                                        excluding: tab.id, vertical: true)
+    }
+
+    private func holdRows(_ held: Bool) {
+        withAnimation(Motion.settle) {
+            arrangingRows = held && prefs.usesTabGroups && !browser.tabGroups.isEmpty
+        }
+    }
+
+    private func holdGroup(_ group: TabGroup, _ held: Bool) {
+        liftedGroup = held ? group.id : nil
+        holdRows(held)
+    }
+
+    private func holdFolders(_ held: Bool) {
+        withAnimation(Motion.settle) { arrangingFolders = held }
+    }
+
+    private func rowPlacement(tab: Tab) -> RowPlacementGesture? {
+        guard prefs.usesTabGroups, !browser.tabGroups.isEmpty else { return nil }
+        // Only the held row asks. Its layout is good until the column draws
+        // again; pointer travel alone never rebuilds the plan.
+        var layout: RowDropLayout?
+        return RowPlacementGesture(browser: browser, tab: tab, shown: $insertion) { point in
+            let column = columnPoint(point, from: .rows)
+            let point = CGPoint(x: column.x - frames.rows.minX, y: column.y - frames.rows.minY)
+            guard point.y >= 0 else { return nil }
+            if layout == nil {
+                let drawn = dropFrames()
+                layout = RowDropLayout(vertical: true, groups: browser.tabGroups, frames: drawn.groups, loose: drawn.loose)
+            }
+            return layout?.resolve(at: point, memberInset: icons ? 0 : 14)
+        }
     }
 
     private func drop(_ tab: Tab, at point: CGPoint) {
@@ -2111,9 +2182,9 @@ struct SideBar: View {
     }
 
     private func groupRows(_ group: TabGroup, members: [Tab], ghost: Tab?) -> some View {
-        let memberSteps = steps(members)
+        let memberSteps = steps(members, gap: rowGap)
         let inset = groupRowInset(group)
-        return VStack(spacing: SideBar.gap) {
+        return VStack(spacing: rowGap) {
             ForEach(Array(members.enumerated()), id: \.element.id) { index, tab in
                 rowItem(tab, tabs: browser.tabs, splits: browser.splits,
                         activeID: browser.activeID, interactive: true, pill: pill,
@@ -2126,9 +2197,10 @@ struct SideBar: View {
                                       outside: { lifted in browser.dragOut(tab, at: TabDrag.shared.pointer(in: browser), tearing: lifted) }, browser: browser, tab: tab,
                                       cross: { cross(tab, $0, from: .rows) },
                                       land: { land(tab, $0) }, faded: crossing?.tab == tab.id,
-                                      reportsGroup: false) {
+                                       holding: { holdGroup(group, $0) }, reportsGroup: false, placement: rowPlacement(tab: tab)) {
                         browser.move(tab, within: group.id, to: $0)
                     })
+                    .modifier(RowDropMark(line: insertion?.line, id: tab.id, compact: icons))
             }
             // A pin carried over its heading goes in at the end.
             if let carried = ghost {
@@ -2146,6 +2218,10 @@ struct SideBar: View {
 
     private func groupRowInset(_ group: TabGroup) -> CGFloat {
         !icons && Spaces.wash(group.colour, dark: colourScheme == .dark) != nil ? Self.groupInset : 0
+    }
+
+    private func groupBottomInset(_ group: TabGroup, hasRows: Bool) -> CGFloat {
+        hasRows && prefs.showsGroupColourBelowTabs ? groupRowInset(group) : 0
     }
 
     // MARK: - carried between the pins and the tabs
@@ -2251,13 +2327,15 @@ struct SideBar: View {
     /// land, and says so once, by touch, as it starts to. True while it does.
     private func cross(_ tab: Tab, _ point: CGPoint, from: From) -> Bool {
         let at = columnPoint(point, from: from)
-        let now = target(for: tab, at: at)
+        var now = target(for: tab, at: at)
             .map { PinDrop.Crossing(tab: tab.id, target: $0) }
         // Coming into the rows from the squares or the tabs, with folders:
         // the place among them, as a row carried there has it.
         if from != .listed, browser.showsPinFolderRows {
             if case .listed? = now?.target {
-                showFolderDrop(folderPlace(for: tab.id, y: at.y - (frames.listed?.minY ?? 0)))
+                let place = folderPlace(for: tab.id, y: at.y - (frames.listed?.minY ?? 0))
+                showFolderDrop(place)
+                if place == nil { now = nil }
             } else {
                 showFolderDrop(nil)
             }
@@ -2315,7 +2393,7 @@ struct SideBar: View {
     private var rows: some View {
         VStack(alignment: .leading, spacing: 0) {
             listed
-            loose
+            loose.zIndex(arrangingRows ? 1 : 0)
             if newTabAtFoot { newTab }
         }
     }
@@ -2333,9 +2411,9 @@ struct SideBar: View {
     private var agentCards: CGFloat {
         agents.shown(in: browser).reduce(0) { $0 + AgentStatus.cardHeight(row: rowHeight, auto: $1.auto) + SideBar.playerGap }
     }
-    /// "Update ready" is showing at the foot (UpdateNotice); not in the
-    /// column of icons, where there is no room for its words.
-    private var updateHere: Bool { !icons && UpdateNotice.shown(updater, prefs) != nil }
+    /// "Update ready" is showing at the foot (UpdateNotice): its row, or in
+    /// the column of icons, with no room for its words, its tile.
+    private var updateHere: Bool { UpdateNotice.shown(updater, prefs) != nil }
     /// An agent's card is showing in this window (AgentControl).
     private var agentHere: Bool { !agents.shown(in: browser).isEmpty }
 
@@ -2463,7 +2541,7 @@ private struct SideFoot: View {
                 if browser.showsSpaces && !buttonsShown { SpaceDot(browser: browser) }
                 if !prefs.toolbar { ExtensionSlot(browser: browser, edge: prefs.sidePosition == .right ? .leading : .trailing, room: prefs.extensionsAtAddressShown ? 0 : room, puzzle: !prefs.hidesExtensionsDoor, live: live, rows: 2) }
                 if !prefs.hidesBookmarksDoor { BookmarkDoor(browser: browser, arrowEdge: prefs.sidePosition == .right ? .leading : .trailing) }
-                if buttonsShown { SpaceButtons(browser: browser, squeezes: true) }
+                if buttonsShown { SpaceButtons(browser: browser, squeezes: true, plus: false) }
                 // Only while a download is running, and a moment after.
                 FetchDoor(browser: browser, gauge: gauge, arrowEdge: prefs.sidePosition == .right ? .leading : .trailing, live: live)
                 // With a button per space the row is centred under the
@@ -2472,6 +2550,9 @@ private struct SideFoot: View {
                 if !buttonsShown { Spacer(minLength: 0) }
                 }
                 .frame(maxWidth: .infinity)
+                // A new space: pinned to the foot's far corner, opposite
+                // Every space side by side, the spaces centred between.
+                if plusShown { NewSpaceButton(browser: browser, squeezes: true) }
             }
             // The column's width and never more: wider, with a button per
             // space, the column took the row's width, and centred slid its
@@ -2506,6 +2587,12 @@ private struct SideFoot: View {
         return CGFloat(kept) * (26 + 2) - 2
     }
 
+    /// The + for a new space, at the foot's far corner, with the spaces'
+    /// buttons (SpaceButtons draws it after them everywhere else).
+    private var plusShown: Bool {
+        buttonsShown && prefs.spacePlus && SpaceButtons.count(for: browser) > 0
+    }
+
     /// A button per space at the foot: asked for, and, at the column's foot,
     /// where they fit beside its other doors squeezed to 20 each. Narrower,
     /// as the column now goes down to Metrics.sideMin, the dot stands for
@@ -2528,7 +2615,7 @@ private struct SideFoot: View {
     /// The puzzle, drawn only with an extension installed (ExtensionButtons).
     private var puzzleDrawn: Bool {
         guard prefs.footPuzzle else { return false }
-        if #available(macOS 15.4, *) { return !Extensions.shared.installed.isEmpty }
+        if #available(macOS 15.4, *) { return !Extensions.of(browser.profileID).installed.isEmpty }
         return false
     }
 
@@ -2596,7 +2683,10 @@ struct LiveMatch: ViewModifier {
     /// stays, as on a pinned square in colour.
     let tab: AnyHashable?
 
-    init(id: String, in space: Namespace.ID, tab: AnyHashable? = nil) {
+    let reading: Bool
+
+    init(id: String, in space: Namespace.ID, tab: AnyHashable? = nil, reading: Bool = false) {
+        self.reading = reading
         self.id = id
         self.space = space
         self.tab = tab
@@ -2606,9 +2696,13 @@ struct LiveMatch: ViewModifier {
         if inMap {
             content
         } else if liquid, let tab {
-            content
-                .matchedGeometryEffect(id: id, in: space)
-                .anchorPreference(key: LiveLensKey.self, value: .bounds) { [LiveLensMark(tab: tab, anchor: $0)] }
+            // The glass has its own spring. Only the reading fill still
+            // needs the old glide; otherwise the ground is clear.
+            Group {
+                if reading { content.matchedGeometryEffect(id: id, in: space) }
+                else { content }
+            }
+            .anchorPreference(key: LiveLensKey.self, value: .bounds) { [LiveLensMark(tab: tab, anchor: $0)] }
         } else {
             content.matchedGeometryEffect(id: id, in: space)
         }
@@ -3351,7 +3445,7 @@ private struct SideRow: View, Equatable {
             }
             .clipShape(RoundedRectangle(cornerRadius: 9, style: .continuous))
             .shadow(color: .black.opacity(greys.bold && !liquid ? 0.12 : 0), radius: 2, y: 1)
-            .modifier(LiveMatch(id: LivePill.id(browser), in: pill, tab: tab.id))
+            .modifier(LiveMatch(id: LivePill.id(browser), in: pill, tab: tab.id, reading: prefs.showsReading))
         } else if selected {
             RoundedRectangle(cornerRadius: 9, style: .continuous)
                 .fill(greys.wash)

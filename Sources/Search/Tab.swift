@@ -109,7 +109,12 @@ enum Web {
         // added after.
         if #available(macOS 15.4, *) {
             MainActor.assumeIsolated {
-                if !shy || Extensions.shared.contexts.values.contains(where: \.hasAccessToPrivateData) { Extensions.attach(config) }
+                let id = space.map(Spaces.profile(of:))
+                    ?? store.flatMap(Profiles.profile(of:))
+                    ?? store?.identifier.map(Spaces.profile(of:))
+                    ?? Spaces.profile(of: Spaces.current)
+                let owner = Extensions.of(id)
+                if !shy || owner.contexts.values.contains(where: \.hasAccessToPrivateData) { owner.attach(config) }
             }
         }
         // Left alone, WKWebView says only "AppleWebKit … (KHTML, like Gecko)" —
@@ -427,6 +432,13 @@ final class Tab: ObservableObject, Identifiable, HandsKeysBack {
     /// ordinary tab, and a private one only when extensions were allowed
     /// there as it was made (a controller can't be added to a page later).
     @available(macOS 15.4, *)
+    @MainActor var extensionOwner: Extensions {
+        if let owner = made?.webExtensionController?.delegate as? Extensions { return owner }
+        let id = (delegate as? Browser)?.profileID ?? Profiles.profile(of: store)
+            ?? store.identifier.map(Spaces.profile(of:)) ?? Profile.personalID
+        return Extensions.of(id)
+    }
+    @available(macOS 15.4, *)
     var carriesExtensions: Bool { configuration.webExtensionController != nil }
     /// Where its cookies and sign-ins are kept.
     private(set) var store: WKWebsiteDataStore
@@ -443,8 +455,7 @@ final class Tab: ObservableObject, Identifiable, HandsKeysBack {
     private var pageDelegate: NSObject?
 
     private func uiDelegate(_ delegate: (WKNavigationDelegate & WKUIDelegate)?) -> WKUIDelegate? {
-        guard #available(macOS 15.4, *), let config = made, let pages = MainActor.assumeIsolated({ Extensions.pages }),
-              config.userContentController === pages else { return delegate }
+        guard #available(macOS 15.4, *), let config = made, MainActor.assumeIsolated({ Extensions.ownsPages(config.userContentController) }) else { return delegate }
         let made = pageDelegate as? ExtensionPageDelegate ?? ExtensionPageDelegate()
         made.next = delegate
         pageDelegate = made
@@ -535,6 +546,7 @@ final class Tab: ObservableObject, Identifiable, HandsKeysBack {
         documentGeneration &+= 1
         codeFieldID = nil
         built?.clearMessageCodeHint()
+        built?.stopSmartZoom()
         clearPullRequestStatus()
         if let page = built, page.navigationRevision != 0 { page.navigationMode = nil }
         lastHeard = nil
@@ -1047,6 +1059,8 @@ final class Tab: ObservableObject, Identifiable, HandsKeysBack {
     /// Bookmark This Page in the page's right-click menu (Browser.bookmark),
     /// and whether the page is kept already, for its title.
     var onBookmark: ((Tab) -> Void)?
+    var groundTitle: ((Tab) -> String?)?
+    var onGround: ((Tab) -> Void)?
     var isKept: ((Tab) -> Bool)?
     /// "Add to Search" was pressed on the Chrome Web Store page this tab shows.
     var onStoreAdd: ((Tab) -> Void)?
@@ -1327,6 +1341,9 @@ final class Tab: ObservableObject, Identifiable, HandsKeysBack {
     /// kept in a file, so the hundreds a long run leaves cost the app none of
     /// its memory (see KeptPicture).
     private var picture: KeptPicture?
+    /// The switcher can check a cached thumbnail without reading the
+    /// full-size picture from disk on the main thread.
+    var hasKeptPicture: Bool { picture != nil }
     /// For the bench.
     var keptPicture: Data? { picture?.bytes }
     /// That picture, over the stage while the page is rebuilt underneath it:
@@ -1607,7 +1624,13 @@ final class Tab: ObservableObject, Identifiable, HandsKeysBack {
         // extension can hand over one of its own.
         FrameRate.apply(to: configuration.preferences)
         ClickIDs.apply(to: configuration.preferences, shy: shy)
-        let web = PageView(frame: .zero, configuration: configuration)
+        // Born at the size pages last had in a window, not at none: WebKit's
+        // PDF viewer fits the pages to the width it has as it first lays
+        // them out and keeps that scale through every resize, so a PDF
+        // opened in a tab behind (a link's Open in New Tab) fitted a
+        // zero-wide view and stayed a thin strip that zoom couldn't bring
+        // to a readable size (#2488). An HTML page lays out again anyway.
+        let web = PageView(frame: NSRect(origin: .zero, size: PageView.lastSize), configuration: configuration)
         // The trackpad pinch is WebKit's own: it magnifies what is on screen
         // and lets you move around inside it, the way pinching does everywhere
         // else on a Mac. ⌘+ and ⌘- are the other thing — they lay the page out
@@ -1621,11 +1644,14 @@ final class Tab: ObservableObject, Identifiable, HandsKeysBack {
         web.onPull = { [weak self] pull in self?.pull = pull }
         web.leave = leave
         web.onTouch = { [weak self] in self?.uncover() }
+        web.onWheelZoom = { [weak self] factor in self?.magnify(by: factor) }
         web.onMenuClosed = { [weak self] in self?.popupGesture.menuClosed() }
         web.onKeys = { [weak self] in if let self { self.onKeys?(self) } }
         web.searchName = { [weak self] in self?.searchName?() }
         web.bookmarked = { [weak self] in self.flatMap { $0.isKept?($0) } ?? false }
         web.onBookmark = { [weak self] in if let self { self.onBookmark?(self) } }
+        web.groundTitle = { [weak self] in self.flatMap { $0.groundTitle?($0) } }
+        web.onGround = { [weak self] in if let self { self.onGround?(self) } }
         web.translating = { [weak self] in self.map { $0.translator != nil && $0.translation?.failed != true } ?? false }
         web.onTranslate = { [weak self] in self?.toggleTranslation() }
         web.onImage = { [weak self] url, copy in
@@ -1847,6 +1873,7 @@ final class Tab: ObservableObject, Identifiable, HandsKeysBack {
         let pdf = showsPDF
         let wanted = pdf ? min(Tab.pdfZooms.upperBound, max(Tab.pdfZooms.lowerBound, value)) : min(3, max(0.4, value))
         guard abs(wanted - web.pageZoom) > 0.004 else { return }
+        web.stopSmartZoom()
         web.pageZoom = wanted
         zoom = wanted
         // A PDF's scale says nothing about the size its site's pages are
@@ -1871,6 +1898,7 @@ final class Tab: ObservableObject, Identifiable, HandsKeysBack {
     /// ⌘0 undoes both kinds of zoom at once — whichever one you reached for —
     /// back to the size every site starts at.
     func resetZoom() {
+        web.stopSmartZoom()
         // A PDF back to its actual size, as the PDF's own Actual Size does.
         magnify(to: showsPDF ? 1 : Tab.defaultZoom)
         guard web.magnification != 1 else { return }
@@ -1937,7 +1965,7 @@ final class Tab: ObservableObject, Identifiable, HandsKeysBack {
         // map's own document can say so.
         add(Swipe.watch, .atDocumentStart, mainFrameOnly: false, in: Web.world)
         if #available(macOS 15.4, *),
-           Extensions.shared.contexts.values.contains(where: { $0.hasPermission(.contextMenus) }) {
+           extensionOwner.contexts.values.contains(where: { $0.hasPermission(.contextMenus) }) {
             add(ImageRelay.keepMenu, .atDocumentStart, mainFrameOnly: false, in: Web.world)
         }
         add(ImageRelay.watch, .atDocumentStart, mainFrameOnly: false, in: Web.world)
@@ -1974,14 +2002,14 @@ final class Tab: ObservableObject, Identifiable, HandsKeysBack {
         }
         // Every frame, in the page's own world: a page an extension lists
         // reaches it as chrome.runtime (see ExtensionExternal.swift).
-        if let external = ExtensionExternal.script {
+        if #available(macOS 15.4, *), let external = ExtensionExternal.script(for: extensionOwner) {
             add(external, .atDocumentStart, mainFrameOnly: false, in: .page)
         }
         // Every frame, in the page's own world: an extension's script there
         // reads its own address as in Chrome, not masked (see
         // ExtensionPageScript.unmask). Only with an extension that makes a
         // file web-accessible.
-        if #available(macOS 15.4, *), let unmask = ExtensionPageScript.unmask {
+        if #available(macOS 15.4, *), let unmask = ExtensionPageScript.unmask(for: extensionOwner) {
             add(unmask, .atDocumentStart, mainFrameOnly: false, in: .page)
         }
         // Passkeys stand in the page's own world — they replace the page's
@@ -2027,6 +2055,9 @@ final class Tab: ObservableObject, Identifiable, HandsKeysBack {
         // have none of their own (YouTubeAmbient). Shield on or off. The
         // cookie is site-wide, so only the main frame asks for it.
         add(YouTubeAmbient.script, .atDocumentStart, mainFrameOnly: true, in: Web.world)
+        if let built, let script = Shield.shared.responseScript(for: url ?? pageAddress, in: built) {
+            scripts.append(script)
+        }
         // The few sites whose ad-blocker test Shield answers (AdWalls.swift).
         scripts += AdWalls.scripts(for: Dusk.host(of: url ?? pageAddress))
         if !css.isEmpty {
@@ -2574,7 +2605,7 @@ final class Tab: ObservableObject, Identifiable, HandsKeysBack {
     /// At launch a page may need an extension's bridge from its first script.
     private func whenExternalReady(for url: URL, token: UInt64, _ load: @escaping (Tab) -> Void) {
         guard #available(macOS 15.4, *), !shy || carriesExtensions else { return load(self) }
-        let extensions = Extensions.shared
+        let extensions = extensionOwner
         let ids = extensions.pendingExternalIDs(for: url)
         guard !ids.isEmpty else { return load(self) }
         waitingForExternal = token
@@ -3023,7 +3054,7 @@ final class Tab: ObservableObject, Identifiable, HandsKeysBack {
     /// The opposite case, an extension's configuration on a tab that goes to
     /// sleep at a website, is handled in Browser.close.
     private func useExtensionConfiguration(for url: URL) {
-        if built == nil, let extensionConfiguration = Browser.extensionConfiguration(for: url) {
+        if built == nil, #available(macOS 15.4, *), let extensionConfiguration = Browser.extensionConfiguration(for: url, profileID: extensionOwner.profile) {
             configuration = extensionConfiguration
         }
     }
@@ -3287,7 +3318,7 @@ final class Tab: ObservableObject, Identifiable, HandsKeysBack {
         onField = nil
         onCredentials = nil
         // A peek or a small window put away: gone for the extensions too.
-        if #available(macOS 15.4, *) { Extensions.shared.closedAside(self) }
+        if #available(macOS 15.4, *) { extensionOwner.closedAside(self) }
         discard(closing: true)
         // The last private tab gone, in every window: what its pages wore
         // goes with it.
@@ -3567,7 +3598,7 @@ final class Tab: ObservableObject, Identifiable, HandsKeysBack {
         web.draftFrames.removeAll()
         // Other extension tabs still use this controller. Their existing
         // listeners need the relay, and their next documents need its script.
-        if #available(macOS 15.4, *), controller === Extensions.pages {
+        if #available(macOS 15.4, *), Extensions.ownsPages(controller) {
             PopupGestureRelay.install(on: controller)
             controller.addUserScript(PopupGestureRelay.userScript)
             controller.add(PageDrafts.shared, contentWorld: Web.world, name: PageDrafts.name)
@@ -3577,10 +3608,13 @@ final class Tab: ObservableObject, Identifiable, HandsKeysBack {
         web.onPull = nil
         web.leave = nil
         web.onTouch = nil
+        web.onWheelZoom = nil
         web.onKeys = nil
         web.searchName = nil
         web.bookmarked = nil
         web.onBookmark = nil
+        web.groundTitle = nil
+        web.onGround = nil
         web.translating = nil
         web.onTranslate = nil
         web.onImage = nil
@@ -3931,6 +3965,7 @@ final class PageView: WKWebView, NSTextContent {
     static let peekOpens: CGFloat = 0.3
 
     override func magnify(with event: NSEvent) {
+        stopSmartZoom()
         if !peekPinch(event.phase, by: event.magnification) { super.magnify(with: event) }
     }
 
@@ -4087,6 +4122,23 @@ final class PageView: WKWebView, NSTextContent {
             item.target = self
             menu.insertItem(item, at: at)
         }
+        // Disable Picture in Picture on This Site (Grounded): on the page
+        // itself, under the items above, or last on a video, whose menu has
+        // no Reload. Not over a link or a picture, whose menus are theirs.
+        if let title = groundTitle?() {
+            let names = menu.items.map { $0.identifier?.rawValue ?? "" }
+            let item = NSMenuItem(title: title, action: #selector(groundSite(_:)), keyEquivalent: "")
+            item.identifier = NSUserInterfaceItemIdentifier("SearchGroundSite")
+            item.target = self
+            if let last = names.lastIndex(where: {
+                ["WKMenuItemIdentifierReload", "SearchCopyCleanLink", "SearchBookmarkPage"].contains($0)
+            }), names.contains("WKMenuItemIdentifierReload") {
+                menu.insertItem(item, at: last + 1)
+            } else if names.contains("WKMenuItemIdentifierShowHideMediaControls") || names.contains("WKMenuItemIdentifierCopyMediaLink") {
+                menu.addItem(.separator())
+                menu.addItem(item)
+            }
+        }
         // Go to example.com (GoToSelection.swift): above Search with, when
         // the words selected where the right-click was are an address, or
         // have one in them. Told by the page just before this menu.
@@ -4174,6 +4226,10 @@ final class PageView: WKWebView, NSTextContent {
     var bookmarked: (() -> Bool)?
     var onBookmark: (() -> Void)?
     @objc private func bookmarkPage(_ item: NSMenuItem) { onBookmark?() }
+    /// Disable or Enable Picture in Picture on This Site (Browser.groundTitle).
+    var groundTitle: (() -> String?)?
+    var onGround: (() -> Void)?
+    @objc private func groundSite(_ item: NSMenuItem) { onGround?() }
 
     /// The words selected where the right-click was, read when the menu
     /// opens. The selection of a text field is its own, not the page's, so a
@@ -4328,6 +4384,9 @@ final class PageView: WKWebView, NSTextContent {
     /// Told the moment the page is reached for — a click, a scroll — so the
     /// picture of a tab waking up never stands between you and the page.
     var onTouch: (() -> Void)?
+    /// Zooms its tab's page by a factor: ⌘ and a mouse wheel's notch, with
+    /// Settings asking (WheelZoom).
+    var onWheelZoom: ((CGFloat) -> Void)?
     /// The page's first frame is on screen (see showFirstFrame).
     var onFirstFrame: (() -> Void)?
     /// Told when the keys come to this page, however they got here — a
@@ -4395,11 +4454,12 @@ final class PageView: WKWebView, NSTextContent {
     }
 
     override func mouseDown(with event: NSEvent) {
+        stopSmartZoom()
         // A press that reaches the page under a peek is a press beside the
         // panel, which puts the peek away (see Peek.swift); under the column
         // it is nobody's.
         if underCover(event, press: true) {
-            if let browser, browser.peekInFront, browser.peekTab?.built !== self { browser.closePeek() }
+            if let browser, browser.peekInFront { browser.dismissPeek() }
             return
         }
         onTouch?()
@@ -4524,12 +4584,20 @@ final class PageView: WKWebView, NSTextContent {
     /// point wide on whole pixels.
     override func setFrameSize(_ newSize: NSSize) {
         super.setFrameSize(newSize)
+        if let window, window !== PageRoom.shared.window, !seenScaled,
+           newSize.width >= 320, newSize.height >= 240 {
+            PageView.lastSize = newSize
+        }
         for view in subviews where view.autoresizingMask.contains([.width, .height]) && view.frame != bounds {
             let off = [view.frame.minX - bounds.minX, view.frame.minY - bounds.minY,
                        view.frame.maxX - bounds.maxX, view.frame.maxY - bounds.maxY]
             if off.allSatisfy({ abs($0) < 1.5 }), seenScaled { view.frame = bounds }
         }
     }
+
+    /// The size the last page seen in a window was given, which a tab's new
+    /// page starts at (Tab.build, #2488) until its stage sizes it.
+    static var lastSize = NSSize(width: 1200, height: 800)
 
     /// Seen at another size than its own, as in a peek growing into place.
     private var seenScaled: Bool {
@@ -4538,6 +4606,7 @@ final class PageView: WKWebView, NSTextContent {
     }
 
     override func viewDidMoveToWindow() {
+        stopSmartZoom()
         super.viewDidMoveToWindow()
         gateTrackingAreas()
         // In the room off every screen (PageRoom), an agent's or a script's
@@ -4887,20 +4956,92 @@ final class PageView: WKWebView, NSTextContent {
             super.smartMagnify(with: event)
             return
         }
-        let point = convert(event.locationInWindow, from: nil)
-        let js = PageView.smart(x: point.x, y: point.y, scale: magnification, width: bounds.width)
-        evaluateJavaScript(js) { [weak self] value, _ in
-            MainActor.assumeIsolated {
-                guard let self, let text = value as? String, let data = text.data(using: .utf8),
-                      let zoom = try? JSONDecoder().decode(SmartZoom.self, from: data)
-                else { return }
-                self.setMagnification(zoom.scale, centeredAt: point)
-                self.evaluateJavaScript("window.scrollTo(\(zoom.x), \(zoom.y))")
-            }
+        smartZoom(at: convert(event.locationInWindow, from: nil))
+    }
+
+    private var zoomTask: Task<Void, Never>?
+    private weak var zoomPicture: CALayer?
+
+    func stopSmartZoom() {
+        guard zoomTask != nil else { return }
+        zoomTask?.cancel()
+        zoomTask = nil
+        zoomPicture?.removeFromSuperlayer()
+        zoomPicture = nil
+    }
+
+    func smartZoom(at point: CGPoint) {
+        stopSmartZoom()
+        zoomTask = Task { [weak self] in
+            guard let self, !Task.isCancelled else { return }
+            defer { if !Task.isCancelled { self.stopSmartZoom() } }
+            await self.zoomBlock(at: point)
         }
     }
 
+    private func zoomBlock(at point: CGPoint) async {
+        let size = bounds.size, scale = magnification, zoom = pageZoom
+        let js = PageView.smart(x: point.x / zoom, y: point.y / zoom, scale: scale, width: size.width / zoom)
+        guard let text = try? await evaluateJavaScript(js, contentWorld: Web.world) as? String,
+              let target = try? JSONDecoder().decode(SmartZoom.self, from: Data(text.utf8)),
+              !Task.isCancelled else { return }
+
+        // Change WebKit's scale just once. A picture holds the old view over
+        // the jump to the corner and the scroll that follows it.
+        let shot = WKSnapshotConfiguration()
+        shot.afterScreenUpdates = false
+        let before = Motion.reduced ? nil : try? await takeSnapshot(configuration: shot)
+        guard !Task.isCancelled, allowsMagnification, bounds.size == size,
+              magnification == scale, pageZoom == zoom else { return }
+        if let image = before?.cgImage(forProposedRect: nil, context: nil, hints: nil), let layer {
+            let picture = CALayer()
+            picture.frame = layer.bounds
+            picture.contents = image
+            picture.zPosition = 1
+            layer.addSublayer(picture)
+            zoomPicture = picture
+            // Never leave a frozen page over a web process that stops answering.
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) { [weak picture] in
+                picture?.removeFromSuperlayer()
+            }
+        }
+
+        setMagnification(target.scale, centeredAt: point)
+        let scroll = "window.scrollTo({left:\(target.x), top:\(target.y), behavior:'instant'}); [scrollX, scrollY]"
+        guard let origin = try? await evaluateJavaScript(scroll, contentWorld: Web.world) as? [Double], origin.count == 2,
+              !Task.isCancelled, let picture = zoomPicture else { return }
+
+        // Animate a crop of the wider view in either direction. On the way
+        // out only the new view includes the margins coming back into sight.
+        // Read the actual scroll above: the page can stop short at an edge.
+        let inward = target.scale > scale
+        let after = inward ? nil : try? await takeSnapshot(configuration: nil)
+        guard !Task.isCancelled, picture.superlayer != nil, bounds.size == size else { return }
+        let image = after?.cgImage(forProposedRect: nil, context: nil, hints: nil)
+        guard inward || image != nil else { return }
+        let ratio = min(scale, target.scale) / max(scale, target.scale)
+        let unit = (inward ? scale : -target.scale) * zoom
+        let crop = CGRect(x: (origin[0] - target.ox) * unit / size.width,
+                          y: (origin[1] - target.oy) * unit / size.height,
+                          width: ratio, height: ratio)
+        let full = CGRect(x: 0, y: 0, width: 1, height: 1)
+        let move = CABasicAnimation(keyPath: "contentsRect")
+        move.fromValue = inward ? full : crop
+        move.toValue = inward ? crop : full
+        move.duration = Motion.light ? 0.16 : 0.24
+        move.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        if let image { picture.contents = image }
+        picture.contentsRect = inward ? crop : full
+        picture.add(move, forKey: "smartZoom")
+        CATransaction.commit()
+        try? await Task.sleep(for: .seconds(move.duration))
+    }
+
     private struct SmartZoom: Decodable {
+        var ox: CGFloat
+        var oy: CGFloat
         var scale: CGFloat
         var x: CGFloat
         var y: CGFloat
@@ -4919,7 +5060,7 @@ final class PageView: WKWebView, NSTextContent {
           var ox = window.scrollX, oy = window.scrollY;
           var cx = x / s, cy = y / s;
           if (s > 1.05) {
-            return JSON.stringify({ scale: 1, x: Math.max(0, ox + cx - x), y: Math.max(0, oy + cy - y) });
+            return JSON.stringify({ ox, oy, scale: 1, x: Math.max(0, ox + cx - x), y: Math.max(0, oy + cy - y) });
           }
           var el = document.elementFromPoint(cx, cy);
           if (!el) return null;
@@ -4940,7 +5081,7 @@ final class PageView: WKWebView, NSTextContent {
           var target = Math.max(1, Math.min(3, W / (best.width + 2 * pad)));
           if (target < 1.15) target = Math.min(3, s * 2);
           return JSON.stringify({
-            scale: target,
+            ox, oy, scale: target,
             x: Math.max(0, ox + best.left - pad),
             y: Math.max(0, oy + cy - y / target)
           });
@@ -4949,7 +5090,7 @@ final class PageView: WKWebView, NSTextContent {
     }
 
     /// A mouse wheel's notches eased over a few frames (WheelGlide.swift).
-    private(set) lazy var glider = WheelGlide(self)
+    private(set) lazy var glider = WheelGlide(self) { [weak self] in self?.glide($0) }
 
     /// A step of a glided notch, straight to WebKit: it is no swipe.
     func glide(_ event: NSEvent) {
@@ -4957,7 +5098,12 @@ final class PageView: WKWebView, NSTextContent {
     }
 
     override func scrollWheel(with event: NSEvent) {
+        stopSmartZoom()
         onTouch?()
+        if let zoom = onWheelZoom, let factor = WheelZoom.factor(event.wheel, on: Shared.prefs.wheelZoom) {
+            zoom(factor)
+            return
+        }
         if WheelGlide.on, stops == nil, glider.take(event) { return }
         if event.phase == .mayBegin || event.phase == .began {
             went = false

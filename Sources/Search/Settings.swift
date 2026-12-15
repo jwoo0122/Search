@@ -1057,11 +1057,17 @@ struct SettingsPanel: View {
                 get: { prefs.narrowsToIcons },
                 set: { on in withAnimation(Motion.glide) { prefs.narrowsToIcons = on; if !on { prefs.narrowed = false } } }
             ))
+        case "sidebar.narrowIcons.helm":
+            Switch(on: Binding(
+                get: { prefs.stripHelm },
+                set: { on in withAnimation(Motion.glide) { prefs.stripHelm = on } }
+            ))
         case "sidebar.doorsUp":
             Switch(on: Binding(
                 get: { prefs.doorsUp },
                 set: { on in withAnimation(Motion.glide) { prefs.doorsUp = on } }
             ))
+        case "sidebar.still": Switch(on: $prefs.columnStill)
         case "sidebar.evenHelm":
             Switch(on: Binding(
                 get: { prefs.evenHelm },
@@ -1162,6 +1168,7 @@ struct SettingsPanel: View {
             .pickerStyle(.menu)
             .fixedSize()
         case "tabs.shortcuts": Switch(on: $prefs.showsTabShortcuts)
+        case "tabs.groupColourBelow": Switch(on: $prefs.showsGroupColourBelowTabs)
         case "tabs.copySelectedAddresses": Switch(on: $prefs.copiesSelectedTabAddresses)
         case "tabs.address":
             Switch(on: Binding(
@@ -1272,6 +1279,7 @@ struct SettingsPanel: View {
         case "signins.manage": Pill("Choose…") { query = ""; page = .signIns }
         case "spaces.commandNumbers": Switch(on: $prefs.spacesOnCommand)
         case "profiles": Pill("New Profile…") { ProfileMenu.askNew() }
+        case "profiles.extensions": Switch(on: $prefs.profileExtensions)
         case "profiles.oneWindow": Switch(on: $prefs.profilesInOneWindow)
         case "spaces.links": Switch(on: $prefs.sendsLinksToSpaces)
         case "spaces.buttons": Switch(on: $prefs.spaceButtons)
@@ -1394,6 +1402,7 @@ struct SettingsPanel: View {
         case "swipe.taps": Switch(on: $prefs.swipeTaps)
         case "autoscroll": Switch(on: $prefs.autoScroll)
         case "wheel.smooth": Switch(on: $prefs.wheelGlides)
+        case "wheel.zoom": Switch(on: $prefs.wheelZoom)
         case "launcher.on": Switch(on: $prefs.launcher)
         case "launcher.key": LauncherKeyBox(prefs: prefs)
         case "launcher.little": Switch(on: $prefs.launcherLittle)
@@ -1430,7 +1439,7 @@ struct SettingsPanel: View {
             keywordEditor
             // What ⌘T opens to, and the way back after an extension took
             // it. Only there while an extension offers a page.
-            if !searched { HomePageLine() }
+            if !searched { HomePageLine(profile: browser.profileID) }
         case "shield":
             if let trouble = shield.trouble {
                 Rule()
@@ -1686,7 +1695,7 @@ struct SettingsPanel: View {
 
     /// Says so when a password manager extension has taken the saving over.
     private var savingDetail: String {
-        if #available(macOS 15.4, *), let name = Extensions.shared.passwordSavingTakenBy {
+        if #available(macOS 15.4, *), let name = Extensions.of(browser.profileID).passwordSavingTakenBy {
             return "\(name) does the saving; it asked Search not to offer"
         }
         if prefs.applePasswords, prefs.savesToApplePasswords {
