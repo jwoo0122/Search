@@ -9,6 +9,46 @@ final class PageDraftTests: XCTestCase {
         super.setUp()
     }
 
+    func testReattachingAnEditedFieldRestoresDraftProtection() async throws {
+        _ = NSApplication.shared
+        let configuration = WKWebViewConfiguration()
+        configuration.websiteDataStore = .nonPersistent()
+        let tab = Tab(configuration: configuration)
+        defer { tab.close() }
+        let web = tab.web
+        let url = try XCTUnwrap(URL(string: "https://draft.example/"))
+        tab.setAddressOptimistically(url)
+        web.loadHTMLString("<title>Reattach</title><textarea></textarea><input>", baseURL: url)
+        let deadline = Date().addingTimeInterval(5)
+        while (web.title != "Reattach" || web.isLoading) && Date() < deadline {
+            try await Task.sleep(for: .milliseconds(20))
+        }
+
+        func check(_ js: String, unsaved expected: Bool, line: UInt = #line) async throws {
+            _ = try await web.evaluateJavaScript(js)
+            let draft = await withCheckedContinuation { c in tab.unsaved { c.resume(returning: $0) } }
+            XCTAssertEqual(draft, expected, line: line)
+        }
+
+        try await check("""
+            const editor = document.querySelector('textarea');
+            const other = document.querySelector('input');
+            function edit(el) {
+              el.focus();
+              document.execCommand('insertText', false, 'draft');
+            }
+            edit(editor);
+            editor.remove();
+            edit(other);
+            other.value = '';
+            document.body.append(editor);
+            """, unsaved: true)
+        try await check("editor.remove()", unsaved: false)
+        try await check("document.body.append(editor)", unsaved: true)
+        try await check("editor.value = ''", unsaved: false)
+        XCTAssertTrue(web.draftFrames.isEmpty)
+    }
+
     func testReplacingAnEditorKeepsOnlyTheCurrentDraft() async throws {
         _ = NSApplication.shared
         let configuration = WKWebViewConfiguration()
@@ -43,6 +83,43 @@ final class PageDraftTests: XCTestCase {
         // The same field must register again after the previous check cleared the set.
         try await check("edit('textarea')", unsaved: true)
         try await check("document.body.replaceChildren()", unsaved: false)
+    }
+
+    func testDraftInsideAnOpenShadowRoot() async throws {
+        _ = NSApplication.shared
+        let configuration = WKWebViewConfiguration()
+        configuration.websiteDataStore = .nonPersistent()
+        let tab = Tab(configuration: configuration)
+        defer { tab.close() }
+        let web = tab.web
+        let url = try XCTUnwrap(URL(string: "https://draft.example/"))
+        tab.setAddressOptimistically(url)
+        web.loadHTMLString("<title>Components</title><section></section>", baseURL: url)
+        let deadline = Date().addingTimeInterval(5)
+        while (web.title != "Components" || web.isLoading) && Date() < deadline {
+            try await Task.sleep(for: .milliseconds(20))
+        }
+        func unsaved() async -> Bool {
+            await withCheckedContinuation { c in tab.unsaved { c.resume(returning: $0) } }
+        }
+        for html in ["<textarea></textarea>", "<input>", "<div contenteditable></div>"] {
+            let edited = try await web.callAsyncJavaScript("""
+                const host = document.createElement('div');
+                document.querySelector('section').append(host);
+                const root = host.attachShadow({mode: 'open'});
+                root.innerHTML = html;
+                const field = root.firstElementChild;
+                field.focus();
+                document.execCommand('insertText', false, 'draft');
+                return (field.value || field.textContent) === 'draft';
+                """, arguments: ["html": html], in: nil, contentWorld: .page)
+            XCTAssertEqual(edited as? Bool, true, html)
+            let dirty = await unsaved()
+            XCTAssertTrue(dirty, html)
+            _ = try await web.evaluateJavaScript("document.querySelector('section').replaceChildren()")
+            let removed = await unsaved()
+            XCTAssertFalse(removed, html)
+        }
     }
 
     func testEmbeddedDraftsKeepTabAwakeUntilClearedOrRemoved() async throws {

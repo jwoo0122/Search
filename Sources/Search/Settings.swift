@@ -678,7 +678,7 @@ struct SettingsPanel: View {
         // A row with a switch of its own keeps it on the right, and its
         // lines that count go under it (Roomier tabs › Bigger pinned
         // squares, idea 1484).
-        let under = item.keys.isEmpty ? [] : SettingsIndex.lines(of: item.id).filter(shown)
+        let under = item.hasOwnControl ? SettingsIndex.lines(of: item.id).filter(shown) : []
         return VStack(alignment: .leading, spacing: 0) {
             SettingRow(
                 icon: item.icon,
@@ -841,7 +841,7 @@ struct SettingsPanel: View {
         // Always there now, with nothing to set: what the find field says.
         if item.kind == .note {
             Always()
-        } else if item.keys.isEmpty, !SettingsIndex.lines(of: item.id).isEmpty {
+        } else if !item.hasOwnControl, !SettingsIndex.lines(of: item.id).isEmpty {
             lines(of: item)
         } else {
             pageControl(item)
@@ -969,9 +969,11 @@ struct SettingsPanel: View {
                 Pill("Change…") { chooseFolder(from: prefs.downloads).map { prefs.downloads = $0 } }
             }
         case "downloads.ask": Switch(on: $prefs.asksWhereToSave)
+        case "downloads.rememberFolder": Switch(on: $prefs.remembersDownloadFolder)
         case "downloads.twice": Switch(on: $prefs.warnsDownloadingTwice)
         case "downloads.button": Switch(on: $prefs.alwaysShowsDownloads)
         case "downloads.icons": Switch(on: $prefs.downloadIcons)
+        case "downloads.speed": Switch(on: $prefs.showsDownloadSpeed)
         case "downloads.screenshots": ScreenshotsSwitch(prefs: prefs)
         case "downloads.open":
             Picker("Open Downloads", selection: $prefs.downloadsOpening) {
@@ -1003,6 +1005,7 @@ struct SettingsPanel: View {
         case "sidebar.hides": Switch(on: $prefs.sideHides)
         case "sidebar.slides": Switch(on: $prefs.slidesColumn)
         case "sidebar.foldIcons": Switch(on: $prefs.foldsToIcons)
+        case "sidebar.icons.pills": Switch(on: $prefs.openedIconPills)
         case "sidebar.icons.crossMiddle": Switch(on: $prefs.iconCrossInMiddle)
         case "sidebar.foldStays": Switch(on: $prefs.foldStaysPut)
         case "fold.saysOpenedBehind": Switch(on: $prefs.saysOpenedBehind)
@@ -1051,6 +1054,14 @@ struct SettingsPanel: View {
                 get: { prefs.roomySquares },
                 set: { on in withAnimation(Motion.glide) { prefs.roomySquares = on } }
             ))
+        case "pins.corner":
+            Segmented(options: PinCorner.allCases.map { ($0, $0.title) },
+                      selection: Binding(get: { prefs.pinCorner },
+                                         set: { corner in withAnimation(Motion.quick) { prefs.pinCorner = corner } }))
+        case "pins.size":
+            Segmented(options: PinSize.allCases.map { ($0, $0.title) },
+                      selection: Binding(get: { prefs.pinSize },
+                                         set: { size in withAnimation(Motion.quick) { prefs.pinSize = size } }))
         case "sidebar.foldButton": Switch(on: $prefs.foldButton)
         case "sidebar.narrowIcons":
             Switch(on: Binding(
@@ -1154,6 +1165,7 @@ struct SettingsPanel: View {
             }
         case "tabs.sleep.dim": Switch(on: $prefs.dimsSleepingTabs)
         case "tabs.sleep.dimWaitingPins": Switch(on: $prefs.dimsWaitingPins)
+        case "tabs.keepAwakeRing": Switch(on: $prefs.ringsKeptAwakeTabs)
         case "tabs.sleep.selfSaving": Switch(on: $prefs.sleepsSelfSaving)
         case "pins.colours": Switch(on: $prefs.pinColours)
         case "tabs.memory": Switch(on: $prefs.showsTabMemory)
@@ -1224,6 +1236,7 @@ struct SettingsPanel: View {
         case "links.little": ExternalLinkDestination(little: $prefs.littleLinks, usesSpaces: prefs.usesSpaces)
         case "links.little.tabs": Switch(on: $prefs.linksFindTabs)
         case "float.style": Segmented(options: FloatStyle.allCases.map { ($0, $0.title) }, selection: $prefs.floatStyle)
+        case YouTubePiPSkip.key: Switch(on: $prefs.floatYouTubeSkipAd)
         case "float.own":
             Segmented(options: FloatOwn.allCases.map { ($0, $0.title) }, selection: $prefs.floatOwn, wide: true)
                 .frame(maxWidth: 340)
@@ -1292,6 +1305,7 @@ struct SettingsPanel: View {
         case "links.ask": Switch(on: $prefs.asksSpaceForLinks)
         case "pins.sameTab": Switch(on: $prefs.pinsSameTab)
         case "pins.list": Switch(on: $prefs.listsPins)
+        case "pins.listedTiles": Switch(on: $prefs.listedPinsTiles)
         case "pins.folderPeek": Switch(on: $prefs.pinFolderPeek)
         case "tabs.preview": Switch(on: $prefs.tabPreviews)
         case "pins.slash": Switch(on: $prefs.pinSlash)

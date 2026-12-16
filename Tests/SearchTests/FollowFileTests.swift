@@ -86,6 +86,12 @@ final class FollowFileTests: XCTestCase {
             "columnStill",
             // ⌘ and the wheel zoom the page (#2451).
             "wheelZoom",
+            // Pinned squares' size and corners (#2524).
+            "pinCorner", "pinSize",
+            // A ring on kept-awake tabs (#2453).
+            "ringsKeptAwakeTabs",
+            // The opened icons as one pill per tab (#2483).
+            "openedIconPills",
         ])
     }
 

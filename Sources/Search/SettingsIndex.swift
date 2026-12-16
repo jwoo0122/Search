@@ -24,6 +24,8 @@ struct SettingsItem: Identifiable {
     enum Kind {
         /// A control on the right of the row.
         case control
+        /// A button such as New Profile has no preference key of its own.
+        case action
         /// A control wide enough to go under the words (pictures, long
         /// segmented choices).
         case wide
@@ -58,6 +60,9 @@ struct SettingsItem: Identifiable {
     /// there, with its own control, not as a row of its own). The find
     /// field still shows it alone.
     var within: String? = nil
+
+    /// A row with a button or a preference draws its lines below its control.
+    var hasOwnControl: Bool { kind == .action || !keys.isEmpty }
 
     var page: SettingsPanel.Page { SettingsIndex.group(group)?.page ?? .general }
 }
@@ -191,7 +196,11 @@ enum SettingsIndex {
               title: "Save to", detail: "", keys: ["downloads"], words: ["download folder", "profile"]),
         .init(id: "downloads.ask", group: "downloads", icon: "questionmark.folder",
               title: "Ask where to save each file", detail: "A save sheet for every download",
-              keys: ["downloads.ask"]),
+              keys: ["downloads.ask"], within: "downloads.folder"),
+        .init(id: "downloads.rememberFolder", group: "downloads", icon: "folder",
+              title: "Remember the last download folder", detail: "Start each save sheet in the folder you last chose in this space",
+              more: "Search forgets the folder when it quits. Private downloads always start in the configured folder.",
+              keys: ["downloads.rememberFolder"], words: ["save", "location", "directory"], within: "downloads.folder"),
         .init(id: "downloads.extras", group: "downloads", icon: "arrow.down.to.line",
               title: "Downloads and local files", detail: "Downloads button, screenshots and Markdown previews",
               kind: .wide, advanced: true),
@@ -210,6 +219,9 @@ enum SettingsIndex {
         .init(id: "downloads.icons", group: "downloads", icon: "folder",
               title: "Icons for a download's buttons", detail: "Show in Finder, Resume and Remove as a folder, ▶ and a red ✕",
               keys: ["downloads.icons"], words: ["show in finder", "resume", "play", "remove", "icon", "icons", "x", "cross", "delete", "buttons", "symbols"], advanced: true, within: "downloads.extras"),
+        .init(id: "downloads.speed", group: "downloads", icon: "speedometer",
+              title: "Show download speed", detail: "Show KB/s or MB/s beside each download's progress",
+              keys: ["downloads.speed"], words: ["transfer rate", "bandwidth"], advanced: true, within: "downloads.extras"),
         .init(id: "downloads.twice", group: "downloads", icon: "doc.on.doc",
               title: "Warn before downloading a file again", detail: "Ask first when a file is already in Downloads",
               more: "A file still downloading is shown in Downloads instead of starting again. Not with Ask where to save on, whose sheet already asks, nor in private windows.",
@@ -272,6 +284,10 @@ enum SettingsIndex {
               title: "⌘S makes the column icons only", detail: "The tabs stay in sight as a narrow column of icons; ⌘S again brings the titles back",
               more: "Off, ⌘S hides the column and the page takes the whole window. On, the pointer pushed against the window's edge opens the icons with their titles over the page, unless Only ⌘S brings the folded column back is on.",
               keys: ["sidebar.foldIcons"], words: ["collapse", "collapsed", "compact", "narrow", "hide sidebar", "icons only", "favicons"], advanced: true, within: "window.column"),
+        .init(id: "sidebar.icons.pills", group: "window", icon: "capsule",
+              title: "Opened icons as one pill per tab", detail: "Tile and title together as one pill, with the tab's close and speaker at its end",
+              more: "Off, the title sits beside the tile as it did, and the tile keeps its own corner cross and speaker.",
+              keys: ["sidebar.icons.pills"], words: ["pill", "opened", "icons only", "hover", "titles", "close button", "speaker"], advanced: true, within: "window.column"),
         .init(id: "sidebar.foldStays", group: "window", icon: "hand.raised",
               title: "Only ⌘S brings the folded column back", detail: "The pointer at the window's edge leaves a column folded with ⌘S folded",
               more: "Off, the pointer pushed against the window's edge, or flung past it, brings the folded column out over the page, as in Arc. A column hidden until the pointer reaches the edge still comes from the edge.",
@@ -373,6 +389,14 @@ enum SettingsIndex {
         .init(id: "sidebar.roomy.squares", group: "tablook", icon: "square.grid.2x2",
               title: "Bigger pinned squares", detail: "The pinned squares grow with the rows; off, they keep their usual size",
               keys: ["sidebar.roomy.squares"], words: ["pins", "pinned", "squares", "small", "smaller", "favorites", "arc", "laptop"],
+              within: "sidebar.roomy"),
+        .init(id: "pins.corner", group: "tablook", icon: "square.on.square",
+              title: "Pinned square corners", detail: "From sharp, boxy corners to round ones",
+              keys: [Preferences.pinCornerKey], words: ["radius", "rounded", "round", "boxy", "square", "corners", "pins", "pinned", "tiles", "zen"],
+              within: "sidebar.roomy"),
+        .init(id: "pins.size", group: "tablook", icon: "square.grid.2x2",
+              title: "Pinned square size", detail: "As many to a row as fit, or fewer and wider",
+              keys: [Preferences.pinSizeKey], words: ["bigger", "larger", "wide", "wider", "pins", "pinned", "tiles", "grid", "zen", "per row", "essentials"],
               within: "sidebar.roomy"),
         .init(id: "sidebar.doorsUp", group: "tablook", icon: "rectangle.topthird.inset.filled",
               title: "Buttons at the top", detail: "Bookmarks, extensions and downloads beside back, forward and reload, when they fit",
@@ -581,6 +605,12 @@ enum SettingsIndex {
               more: "Pinned squares fade by themselves; pins listed as rows fade with Dim sleeping tabs on. Pins stay awake once opened. Off, a pin waiting since launch looks like the others.",
               keys: ["tabs.sleep.dimWaitingPins"], words: ["pins", "pinned", "dim", "fade", "launch", "loaded", "unloaded", "sleep"],
               advanced: true, within: "tabs.marks"),
+        .init(id: "tabs.keepAwakeRing", group: "tabbar", icon: "sun.max",
+              title: "Ring kept-awake tabs in their icon's colours", detail: "A ring in the favicon's colours on a tab kept awake, while it holds its page",
+              more: "The ring follows Keep This Site Awake on a site's card. A kept-awake tab you're on keeps its open look without one; one put down or asleep has none. A letter pin or one of Search's own pages gets a grey ring. Shown on rows and pinned squares.",
+              keys: ["tabs.keepAwakeRing"],
+              words: ["ring", "kept awake", "keep awake", "keep this site awake", "awake", "icon", "icon colours", "icon colors", "colour", "color", "pins", "pinned", "squares", "rows", "favicon", "border", "outline", "sleep", "standby"],
+              advanced: true, within: "tabs.marks"),
         .init(id: "pins.colours", group: "memory", icon: "paintpalette",
               title: "Pinned squares in colour", detail: "Sleeping squares don't dim; the one you're on has a border in its icon's colours",
               more: "As in Arc: the square you're on is solid (white in a light window, dark grey in a dark one), and its border carries the icon's colours where they sit in it. A black logo gives a black border and one on a white tile a light grey; a letter, or one of Search's own pages, gets grey. The squares at the top of the column only.",
@@ -686,6 +716,9 @@ enum SettingsIndex {
               title: "The floating video", detail: "Search's own window, or macOS's picture in picture",
               more: "Search's window floats a video without a click and keeps its page alive in it. Picture in picture is the one Safari uses, with the system's controls.",
               keys: ["float.style"], words: ["pip", "picture in picture", "mini player"]),
+        .init(id: YouTubePiPSkip.key, group: "video", icon: "forward.end",
+              title: "Show YouTube’s Skip Ad in floating video", detail: "In Search’s window, when YouTube lets you skip the ad",
+              keys: [YouTubePiPSkip.key], words: ["youtube", "ads", "skip", "picture in picture", "pip"], within: "float.style"),
         .init(id: "float.own", group: "video", icon: "pip.exit",
               title: "Float the video on its own", detail: "A playing video comes out when you leave its tab, or Search",
               more: "It goes back into its tab when you return, and stays put while its window is still in view on another screen. ⇧⌘P still floats one by hand. A Google Meet call has its own switch: Google Meet's own mini window.",
@@ -808,12 +841,12 @@ enum SettingsIndex {
               words: ["spaces", "side by side", "tray", "bookmarks", "downloads", "settings", "history", "archive", "panel", "spread"], advanced: true, within: "spaces.extras"),
         .init(id: "profiles", group: "spaces", icon: "person.2",
               title: "Profiles", detail: "Spaces with their own sign-ins, history and bookmarks",
-              more: "In windows of their own, unless Profiles in one window is on. Passwords and settings are shared. Extensions can be kept separate. The arrows beside each profile change their order, which the numbered shortcuts follow.",
-              words: ["profile", "accounts", "work", "personal", "reorder", "order", "shortcuts", "rename", "delete", "remove", "manage"]),
+              more: "In windows of their own, unless Profiles in one window is on. Passwords and settings are shared. Separating extensions takes effect after you restart Search. Existing extensions stay in the first profile. The arrows beside each profile change their order, which the numbered shortcuts follow.",
+              words: ["profile", "accounts", "work", "personal", "reorder", "order", "shortcuts", "rename", "delete", "remove", "manage"], kind: .action),
         .init(id: "profiles.extensions", group: "spaces", icon: "puzzlepiece.extension",
               title: "Separate extensions by profile", detail: "Each profile has its own extensions and their data after you restart Search",
               more: "Your current extensions stay in your first profile. Add the ones you want in each other profile in Settings › Extensions. Turn this off and restart to share the first profile’s extensions again. The other profiles keep their data.",
-              keys: ["profiles.extensions"], words: ["profiles", "extensions", "password manager", "work", "personal"], parent: "profiles"),
+              keys: ["profiles.extensions"], words: ["profiles", "extensions", "password manager", "work", "personal"], parent: "profiles", within: "profiles"),
         .init(id: "profiles.oneWindow", group: "spaces", icon: "macwindow",
               title: "Profiles in one window", detail: "Every profile's spaces in one window, switched in place",
               more: "Choosing a space of another profile brings that profile's window into this one's place, so each keeps its own sign-ins. Closing it closes them all.",
@@ -843,6 +876,12 @@ enum SettingsIndex {
               title: "Pinned rows", detail: "Pins as rows under the squares, and Clear over the rest",
               more: "As in Arc: squares for the sites you live in, rows for pages you keep, and a line over the rest with Clear. Right-click a tab to pin it as a row. A row taken away from its page goes back with a click on its icon.",
               keys: ["pins.list"], words: ["arc", "pinned", "back to pinned page", "reset pin", "favicon", "go home"], parent: "tabs.layout"),
+        .init(id: "pins.listedTiles", group: "pins", icon: "square.grid.2x2",
+              title: "Listed pins as tiles", detail: "The space's own pins as a bare tile grid, as Zen's Essentials",
+              more: "Under the squares every space keeps. Off unless turned on: with Pinned rows they stay tall rows. Pin folders and pins inside them stay as rows. Tiles are clear at rest and grey under the pointer or when live.",
+              keys: [Preferences.listedPinsTilesKey],
+              words: ["zen", "essentials", "tiles", "grid", "bare", "transparent", "listed", "pinned rows", "squares"],
+              parent: "pins.list", within: "pins.list"),
         .init(id: "pins.preview", group: "pins", icon: "rectangle.on.rectangle",
               title: "Preview pins on hover", detail: "Rest the pointer on a pin for a picture of its page and its unread count",
               more: "After a moment, a small card beside the pin shows its page as it is, or as it was left if it's asleep, with its title and, for Gmail and other webmail, how many messages are unread. Nothing is loaded or woken to show it, and a private tab's page is never pictured.",
@@ -850,10 +889,10 @@ enum SettingsIndex {
               words: ["preview", "hover", "hover card", "glance", "peek", "thumbnail", "pinned", "gmail", "unread", "calendar", "arc"], kind: .note, findOnly: true),
         .init(id: "pins.folders", group: "pins", icon: "folder",
               title: "Folders in pinned rows", detail: "Pinned rows in folders, folders in folders, as in Arc",
-              more: "Right-click a pinned row and choose New Folder, or drag a row onto a folder. A folder folds with a click and holds up to five levels. Bringing Arc over keeps its folders as folders here. New Live Folder… fills one from a site's RSS or Atom feed, kept fresh every half hour.",
+              more: "Right-click a pinned row and choose New Folder, or drag a row onto a folder. Right-click the folder › Colour… to give it a colour, or None to clear it. A folder folds with a click and holds up to five levels. Bringing Arc over keeps its folders as folders here. New Live Folder… fills one from a site's RSS or Atom feed, kept fresh every half hour.",
               keys: ["pins.folders"],
               words: ["arc", "folder", "folders", "nested", "subfolder", "pinned folder", "pinned tabs", "organise", "organize",
-                      "live folder", "feed", "rss", "atom"], kind: .note, findOnly: true),
+                      "live folder", "feed", "rss", "atom", "color", "colour"], kind: .note, findOnly: true),
         .init(id: "pins.clicks", group: "pins", icon: "pin",
               title: "Clicks on pins", detail: "⌘-click opens a tab, and links from a pin open beside it",
               kind: .wide, advanced: true),
@@ -1197,7 +1236,8 @@ enum SettingsIndex {
               kind: .note, findOnly: true),
         .init(id: "note.awake", group: "memory", icon: "sun.max",
               title: "Keep selected sites awake", detail: "Always there: Keep This Site Awake, on the site's card",
-              keys: ["tabs.keepAwake"], words: ["awake", "sleep"], kind: .note, findOnly: true),
+              more: "A site kept awake stays loaded: its tabs are not slept or closed by themselves, even when memory is low. While one holds its page, a ring in its icon's colours marks its row in the column, or its pinned square, when Ring kept-awake tabs in their icon's colours is on. Clearing the choice lets it sleep again; closing a tab by hand works either way.",
+              keys: ["tabs.keepAwake"], words: ["awake", "sleep", "standby", "kept awake", "ring", "pins", "pinned", "loaded", "notifications", "google chat", "chat"], kind: .note, findOnly: true),
         .init(id: "note.sitesearch", group: "search", icon: "arrow.right.to.line.compact",
               title: "Search a site from the address field", detail: "Always there: type red, then Tab, and search Reddit",
               keys: ["search.sites"], words: ["tab to search", "site search"], kind: .note, findOnly: true),
@@ -1292,21 +1332,24 @@ enum SettingsIndex {
     @MainActor static func applies(_ item: SettingsItem, _ prefs: Preferences) -> Bool {
         // A row of several lines counts while one of them does; a row with
         // a switch of its own and a line under it counts by its own switch.
-        if item.within == nil, item.keys.isEmpty, case let lines = lines(of: item.id), !lines.isEmpty {
+        if item.within == nil, !item.hasOwnControl, case let lines = lines(of: item.id), !lines.isEmpty {
             return lines.contains { applies($0, prefs) }
         }
         switch item.id {
         // Shown while on whatever the look, so it can always be turned off.
         case "pages.dusk": return prefs.look != .light || prefs.darkensPages
         case "inspector.dark": return prefs.look != .dark
+        case YouTubePiPSkip.key: return prefs.floatStyle == .search
         case "sidebar.roomy", "sidebar.player", "sidebar.doorsUp", "sidebar.foldButton", "sidebar.narrowIcons": return prefs.sidebar && !prefs.sideIcons
         case "sidebar.narrowIcons.helm": return prefs.sidebar && !prefs.sideIcons && prefs.narrowsToIcons && !prefs.toolbar && prefs.helmDoors > 0
         // Above the page with the address, the doors aren't in the column;
         // one alone never goes down to a row of its own (it would under 116).
         case "sidebar.evenHelm": return prefs.sidebar && !prefs.sideIcons && !prefs.toolbar && prefs.helmDoors >= 2
         case "sidebar.roomy.squares": return prefs.sidebar && !prefs.sideIcons && prefs.roomyTabs
+        case "pins.corner", "pins.size": return prefs.sidebar && !prefs.sideIcons
         case "tabs.sleep.selfSaving": return prefs.sleepsTabs
         case "downloads.twice": return !prefs.asksWhereToSave
+        case "downloads.rememberFolder": return prefs.asksWhereToSave
         case "sidebar.hides", "sidebar.slides", "layout.cards", "pins.list": return prefs.sidebar
         case "extensions.atAddress": return prefs.sidebar && !prefs.iconColumn && prefs.addressLine && !prefs.toolbar
         case "layout.cardsFullScreen": return prefs.sidebar && prefs.cards
@@ -1325,10 +1368,11 @@ enum SettingsIndex {
         case "window.glass.style": return prefs.glass && GlassStyle.liquidAvailable
         // With spaces on they are in the space's Colour…, beside its colour.
         case "window.glass.clear", "window.glass.grain": return prefs.glass && !prefs.usesSpaces
-        case "pins.folders", "pins.slash": return prefs.sidebar && prefs.listsPins
+        case "pins.folders", "pins.slash", "pins.listedTiles": return prefs.sidebar && prefs.listsPins
         case "pins.folderPeek": return prefs.sidebar || prefs.usesTabGroups
         case "tabs.preview": return prefs.sidebar
         case "sidebar.foldIcons", "sidebar.foldStays": return prefs.sidebar && !prefs.sideHides
+        case "sidebar.icons.pills": return prefs.sidebar && !prefs.sideHides && prefs.foldsToIcons
         case "bookmarks.side": return prefs.sidebar && prefs.bookmarksBar
         // Icons only: on the bar above the page or in the column alike.
         case "bookmarks.iconsOnly": return prefs.bookmarksBar
@@ -1341,7 +1385,7 @@ enum SettingsIndex {
         case "toolbar.left", "tabs.compact": return !prefs.sidebar
         case "address.paneToolbars": return prefs.toolbar && prefs.splitView
         case "profiles.extensions":
-            if #available(macOS 15.4, *) { return Profiles.shared.several || prefs.profileExtensions }
+            if #available(macOS 15.4, *) { return Profiles.shared.several }
             return false
         case "profiles.oneWindow": return Profiles.shared.several
         case "spaces.links", "links.ask", "spaces.buttons", "spaces.spread", "spaces.wrap", "spaces.heading", "pins.sameTab", "signins.manage": return prefs.usesSpaces
@@ -1376,6 +1420,8 @@ enum SettingsIndex {
         switch item.id {
         case "pages.dusk": return "Only while Search isn't set to Light"
         case "inspector.dark": return "Only while Search isn't set to Dark"
+        case "downloads.rememberFolder": return "Turn on Ask where to save each file in General › Downloads"
+        case YouTubePiPSkip.key: return "Choose Search’s window under Browsing › The floating video"
         case "toolbar.left", "tabs.compact", "address.width", "window.top": return "Only with the tabs across the top"
         case "bookmarks.extras": return "Only with the bookmarks bar shown"
         case "tabs.click": return "Only with titles in the column or tabs across the top"
@@ -1383,6 +1429,7 @@ enum SettingsIndex {
         case "sidebar.narrowIcons.helm": return "Only with Narrow to icons on and back, forward or reload beside the tabs"
         case "sidebar.evenHelm": return "Only with titles in the column and two or more of back, forward and reload in it"
         case "sidebar.roomy.squares": return "Only with Roomier tabs on and titles in the column"
+        case "pins.corner", "pins.size": return "Only with titles in the column"
         case "extensions.atAddress": return "Only with the address in the column"
         case "address.floatingOnCommand", "address.floatingOnClick": return "Only with Always show the address bar on"
         case "tabs.livePages": return "Only with Same tabs in every window on"
@@ -1391,6 +1438,7 @@ enum SettingsIndex {
         case "window.glass.style": return GlassStyle.liquidAvailable ? "Only with Glass on" : "Liquid Glass needs macOS 26"
         case "window.glass.clear", "window.glass.grain": return "With spaces on, in the space's menu › Colour…"
         case "sidebar.foldIcons", "sidebar.foldStays": return "Only with the column down a side and not hidden until the edge"
+        case "sidebar.icons.pills": return "Only with ⌘S makes the column icons only on"
         case "layout.cardsFullScreen": return "Only with the tabs down a side and The page as a card on"
         case "sidebar.floating": return "Only with the tabs down a side and Edge to edge"
         case "icloud.erase": return "Only while Sync with iCloud is on"
@@ -1410,7 +1458,7 @@ enum SettingsIndex {
         case "launcher.key", "launcher.inSearch": return "Only with the address field from any app on"
         case "bookmarks.side": return "Only with the bookmarks bar shown and the tabs down a side"
         case "pins.folderPeek": return "Only with the tabs down a side or tab groups on"
-        case "pins.slash": return "Only with Pinned rows on"
+        case "pins.slash", "pins.listedTiles": return "Only with Pinned rows on"
         default: return "Only with the tabs down a side"
         }
     }
@@ -1671,6 +1719,7 @@ extension SettingsIndex {
             "swipe.history": prefs.holdsHistory,
             "tabs.address": prefs.showsAddress,
             "tabs.pullRequestStatus": prefs.showsPullRequestStatus,
+            "sidebar.icons.pills": prefs.openedIconPills,
             "links.show": prefs.showsLinks,
             "float.flicks": prefs.floatFlicks,
             "arc": prefs.looksLikeArc,
@@ -1701,9 +1750,15 @@ extension SettingsIndex {
         case "tabs.pullRequestStatus":
             guard let on = value as? Bool else { return false }
             prefs.showsPullRequestStatus = on
+        case "sidebar.icons.pills":
+            guard let on = value as? Bool else { return false }
+            prefs.openedIconPills = on
         case "tabs.sleep":
             guard let choice = (value as? String).flatMap(SleepChoice.init) else { return false }
             prefs.sleepChoice = choice
+        case YouTubePiPSkip.key:
+            guard let on = value as? Bool else { return false }
+            prefs.floatYouTubeSkipAd = on
         case "float.own":
             guard let choice = (value as? String).flatMap(FloatOwn.init) else { return false }
             prefs.floatOwn = choice
@@ -1764,9 +1819,15 @@ extension SettingsIndex {
         case "sidebar.slides":
             guard let on = value as? Bool else { return false }
             prefs.slidesColumn = on
+        case "downloads.rememberFolder":
+            guard let on = value as? Bool else { return false }
+            prefs.remembersDownloadFolder = on
         case "downloads.icons":
             guard let on = value as? Bool else { return false }
             prefs.downloadIcons = on
+        case "downloads.speed":
+            guard let on = value as? Bool else { return false }
+            prefs.showsDownloadSpeed = on
         case "sidebar.floating":
             guard let on = value as? Bool else { return false }
             prefs.floatingColumn = on
