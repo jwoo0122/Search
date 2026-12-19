@@ -544,6 +544,14 @@ final class Preferences: ObservableObject {
     @Published var foldButton: Bool {
         didSet { store.set(foldButton, forKey: "sidebar.foldButton") }
     }
+    /// Arc's look in the column with titles: airier pinned squares, the tab
+    /// you're on as a raised card, pin folders with guides down their
+    /// nesting, softer ink on the other rows (#2578). Off unless turned on.
+    @Published var arcSidebar: Bool {
+        didSet { store.set(arcSidebar, forKey: Preferences.arcSidebarKey) }
+    }
+    nonisolated static let arcSidebarKey = "sidebar.arc"
+    var usesArcSidebar: Bool { sidebar && arcSidebar && !iconColumn && !iconsOpened }
     /// The column as icons only: each tab its site's mark, no titles, a
     /// fixed narrow width, and nothing that grows under the pointer (idea
     /// 413). Off unless asked for; Settings › Appearance › Tabs, Icons only.
@@ -1217,6 +1225,12 @@ final class Preferences: ObservableObject {
     @Published var tabClickRenames: Bool {
         didSet { store.set(tabClickRenames, forKey: "tabs.clickRenames") }
     }
+    /// A tab dragged out to a window of its own, or Move to New Window,
+    /// opens a window that leaves its pins out, as in Arc (see
+    /// Pinless.swift). Off unless turned on.
+    @Published var tabsOutPinless: Bool {
+        didSet { store.set(tabsOutPinless, forKey: "tabs.outPinless") }
+    }
     /// A double-click on the empty space beside or below the tabs does what
     /// a title bar's does (System Settings › Desktop & Dock: zoom, minimise
     /// or nothing) instead of opening a new tab (idea 1447). Off unless
@@ -1345,6 +1359,10 @@ final class Preferences: ObservableObject {
     /// Offer to keep a password the first time a site sees it.
     @Published var savesPasswords: Bool {
         didSet { store.set(savesPasswords, forKey: "passwords.save") }
+    }
+    /// Offer a strong password on sign-up and password change forms.
+    @Published var generatesPasswords: Bool {
+        didSet { store.set(generatesPasswords, forKey: "passwords.generate") }
     }
     /// Put a kept name and password into a sign-in as soon as one appears.
     @Published var fillsPasswords: Bool {
@@ -1960,7 +1978,17 @@ final class Preferences: ObservableObject {
     /// Browser.fillsHere). Off unless asked for: the window steps aside
     /// behind the video, as in Safari.
     @Published var keepsWindow: Bool {
-        didSet { store.set(keepsWindow, forKey: "fullscreen.keepsWindow") }
+        didSet {
+            store.set(keepsWindow, forKey: "fullscreen.keepsWindow")
+            if keepsWindow, fullScreenInWindow { fullScreenInWindow = false }
+        }
+    }
+    @Published var fullScreenInWindow: Bool {
+        didSet {
+            store.set(fullScreenInWindow, forKey: InWindowFullScreen.key)
+            if fullScreenInWindow, keepsWindow { keepsWindow = false }
+            InWindowFullScreen.updatePages()
+        }
     }
     /// A newer build is fetched, checked and put in place on its own, as it
     /// always was. Off, Search still looks every hour and says so, and waits
@@ -2347,6 +2375,7 @@ final class Preferences: ObservableObject {
         wheelZoom = store.bool(forKey: "wheel.zoom")
         extensionsAtAddress = store.bool(forKey: "extensions.atAddress")
         foldButton = store.bool(forKey: "sidebar.foldButton")
+        arcSidebar = store.bool(forKey: Preferences.arcSidebarKey)
         sideIcons = store.bool(forKey: "sidebar.icons")
         foldsToIcons = store.bool(forKey: "sidebar.foldIcons")
         iconCrossInMiddle = store.bool(forKey: "sidebar.icons.crossMiddle")
@@ -2471,6 +2500,7 @@ final class Preferences: ObservableObject {
         tabClickKeepsName = store.bool(forKey: "tabs.clickKeepsName")
         tidiesTitles = store.bool(forKey: "tabs.tidy")
         tabClickRenames = store.bool(forKey: "tabs.clickRenames")
+        tabsOutPinless = store.bool(forKey: "tabs.outPinless")
         tabRowDoubleClickLikeTitleBar = store.bool(forKey: "tabs.doubleClickTitleBar")
         clearKeepsFront = store.bool(forKey: "tabs.clearKeepsFront")
         shielded = store.object(forKey: "shield") as? Bool ?? true
@@ -2528,6 +2558,7 @@ final class Preferences: ObservableObject {
         remembersDownloadFolder = store.bool(forKey: "downloads.rememberFolder")
         warnsDownloadingTwice = store.object(forKey: "downloads.twice") as? Bool ?? true
         savesPasswords = store.object(forKey: "passwords.save") as? Bool ?? true
+        generatesPasswords = store.bool(forKey: "passwords.generate")
         fillsPasswords = store.object(forKey: "passwords.fill") as? Bool ?? true
         offersMessageCodes = store.object(forKey: "passwords.messages") as? Bool ?? false
         asksBeforeFilling = store.bool(forKey: "passwords.fill.prove")
@@ -2603,6 +2634,7 @@ final class Preferences: ObservableObject {
         floatYouTubeSkipAd = store.bool(forKey: YouTubePiPSkip.key)
         escapeTwice = store.bool(forKey: "fullscreen.escapeTwice")
         keepsWindow = store.bool(forKey: "fullscreen.keepsWindow")
+        fullScreenInWindow = store.bool(forKey: InWindowFullScreen.key)
         waitsForPlay = store.bool(forKey: Preferences.waitsKey)
         playsSound = store.bool(forKey: Preferences.soundKey)
         translateTarget = store.string(forKey: "translate.target") ?? ""
@@ -2803,6 +2835,7 @@ final class Preferences: ObservableObject {
         take(\.wheelZoom, store.bool(forKey: "wheel.zoom"))
         take(\.extensionsAtAddress, store.bool(forKey: "extensions.atAddress"))
         take(\.foldButton, store.bool(forKey: "sidebar.foldButton"))
+        take(\.arcSidebar, store.bool(forKey: Preferences.arcSidebarKey))
         // Read before sideIcons is taken: a layout taken as chosen clears it.
         let foldTurned = store.bool(forKey: "sidebar.foldTurned")
         take(\.sideIcons, store.bool(forKey: "sidebar.icons"))
@@ -2848,6 +2881,7 @@ final class Preferences: ObservableObject {
         take(\.tabClickAddressOnly, Retired.off("tabs.clickAddressOnly", store))
         take(\.tabClickKeepsName, store.bool(forKey: "tabs.clickKeepsName"))
         take(\.tabClickRenames, store.bool(forKey: "tabs.clickRenames"))
+        take(\.tabsOutPinless, store.bool(forKey: "tabs.outPinless"))
         take(\.tabRowDoubleClickLikeTitleBar, store.bool(forKey: "tabs.doubleClickTitleBar"))
         take(\.clearKeepsFront, store.bool(forKey: "tabs.clearKeepsFront"))
         take(\.instantMotion, store.bool(forKey: Motion.instantKey))

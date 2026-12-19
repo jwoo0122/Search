@@ -1075,6 +1075,11 @@ struct SettingsPanel: View {
                       selection: Binding(get: { prefs.pinSize },
                                          set: { size in withAnimation(Motion.quick) { prefs.pinSize = size } }))
         case "sidebar.foldButton": Switch(on: $prefs.foldButton)
+        case "sidebar.arc":
+            Switch(on: Binding(
+                get: { prefs.arcSidebar },
+                set: { on in withAnimation(Motion.glide) { prefs.arcSidebar = on } }
+            ))
         case "sidebar.narrowIcons":
             Switch(on: Binding(
                 get: { prefs.narrowsToIcons },
@@ -1162,6 +1167,7 @@ struct SettingsPanel: View {
             .labelsHidden()
             .pickerStyle(.menu)
             .fixedSize()
+        case "tabs.outPinless": Switch(on: $prefs.tabsOutPinless)
         case "tabs.mirror": Switch(on: $prefs.mirrorsTabs)
         case "tabs.livePages": Switch(on: $prefs.movesLivePages)
         case "tabs.lazy": Switch(on: $prefs.lazyTabs)
@@ -1261,6 +1267,9 @@ struct SettingsPanel: View {
             .fixedSize()
         case "fullscreen.escapeTwice": Switch(on: $prefs.escapeTwice)
         case "fullscreen.keepsWindow": Switch(on: $prefs.keepsWindow)
+        case InWindowFullScreen.key:
+            if InWindowFullScreen.available { Switch(on: $prefs.fullScreenInWindow) }
+            else { Text("Unavailable on this Mac").foregroundStyle(Palette.muted) }
         case "translate.target":
             if PageTranslator.available { TranslateTargetPicker(prefs: prefs) }
             else { Text("Requires macOS 15").foregroundStyle(Palette.muted) }
@@ -1345,6 +1354,7 @@ struct SettingsPanel: View {
         switch id {
         case "passwords.open": Pill("Open…") { browser.lead(to: InternalPage(.passwords)) }
         case "passwords.save": Switch(on: $prefs.savesPasswords)
+        case "passwords.generate": Switch(on: $prefs.generatesPasswords)
         case "passwords.fill": Switch(on: $prefs.fillsPasswords)
         case "passwords.messages": Switch(on: $prefs.offersMessageCodes)
         case "passwords.fill.prove": Switch(on: $prefs.asksBeforeFilling)
@@ -1731,7 +1741,7 @@ struct SettingsPanel: View {
             return "\(name) does the saving; it asked Search not to offer"
         }
         if prefs.applePasswords, prefs.savesToApplePasswords {
-            return "New accounts go to Apple Passwords after you confirm"
+            return "Save or update in Apple Passwords after you confirm"
         }
         return "Asked once per site, never again for a site you refuse"
     }
