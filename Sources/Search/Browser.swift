@@ -710,8 +710,10 @@ final class Browser: NSObject, ObservableObject {
     }
     /// An empty tab can also use the window's centre. An empty side of a
     /// split keeps its own field so it is clear where typing will open a page.
-    var blankFieldOnWindow: Bool {
-        prefs.fieldOnWindow && active?.isBlank == true && activeSplit == nil && pageAhead == nil
+    var windowBlankID: Tab.ID? {
+        guard prefs.fieldOnWindow, pageAhead != nil || activeSplit == nil,
+              let tab = pageAhead ?? active, tab.isBlank else { return nil }
+        return tab.id
     }
     /// The field is up over a peek: the window draws it, above the peek panel,
     /// rather than the page's pane, which the panel covers (see Peek.swift).
@@ -2731,6 +2733,7 @@ final class Browser: NSObject, ObservableObject {
                 browser.forgetClosed(since: cutoff)
             }
             Browsers.forgetClosed(spaces: Set(all), since: cutoff)
+            ClosedWindows.forgetClosed(spaces: Set(all), since: cutoff)
         }
         if let cutoff {
             // A partial clear: where files came from in the range, and the
@@ -3996,9 +3999,14 @@ final class Browser: NSObject, ObservableObject {
     /// space it came from, wherever it is among the spaces (mapSlot).
     var comingSlot = 0
     /// Its page, in front already in place of this space's (SplitStage).
-    var pageAhead: Tab?
-    /// Told once the rows of a space on its way in stand still, for the
-    /// stage alone (SplitStage) to draw its page ahead (SpaceSwipe.glide).
+    var pageAhead: Tab? {
+        didSet { if oldValue !== pageAhead { blankFade = nil } }
+    }
+    /// The fade bringing New Tab in, until it finishes or the preview changes.
+    /// A reversal can return to the same tab before its first fade finishes.
+    var blankFade: UUID?
+    /// Told when the rows stand still, or earlier for a New Tab fade,
+    /// so the page can be drawn without updating the whole window.
     let aheadDrawn = SwipeSide()
     /// The key each loose row of the column is drawn under (see rowKey).
     var rowKeys: [Tab.ID: Int] = [:]
@@ -7516,6 +7524,17 @@ final class Browser: NSObject, ObservableObject {
         case .clear: return count == 1 ? "Cleared Tab" : "\(count) Cleared Tabs"
         case .tabs: return count == 1 ? "Closed Tab" : "\(count) Closed Tabs"
         }
+    }
+
+    /// Whole windows closed while another stayed open, this profile's own,
+    /// newest first — History's "Multiple Tabs (N)" rows (see ClosedWindows).
+    var recentlyClosedWindows: [ClosedWindows.Entry] {
+        ClosedWindows.all(profileID: profileID)
+    }
+
+    /// A History row's click: the window back, tabs and pins where they were.
+    @MainActor func restoreClosedWindow(_ id: UUID) {
+        ClosedWindows.restore(id)
     }
 
     /// What ⇧⌘T brings back: one bulk close, or the last tab or window.
@@ -11906,6 +11925,9 @@ extension Browser: WKNavigationDelegate, WKUIDelegate {
         decisionHandler: @escaping (WKNavigationActionPolicy, WKWebpagePreferences) -> Void
     ) {
         decide(webView, action) { [weak self] policy in
+            if policy == .allow, action.targetFrame?.isMainFrame == true, let page = webView as? PageView {
+                page.startsNewPage = action.navigationType != .backForward && action.navigationType != .reload
+            }
             // Revoke before WebKit can run the old document's unload handlers.
             // A nil target is a new window, not this tab leaving its document,
             // and a jump to a #fragment of the same page keeps it: the click
@@ -12215,7 +12237,10 @@ extension Browser: WKNavigationDelegate, WKUIDelegate {
     }
 
     func webView(_ webView: WKWebView, didStartProvisionalNavigation navigation: WKNavigation!) {
-        (webView as? PageView)?.documentIn = false
+        if let page = webView as? PageView {
+            page.documentIn = false
+            page.pendingPage = page.startsNewPage ? navigation : nil
+        }
         cancelDisplay(for: webView)
         // What the page behind asked and is still waiting to ask goes with
         // the page: shown later, it would pass for the next page's question.
@@ -13326,6 +13351,7 @@ extension Browser: WKNavigationDelegate, WKUIDelegate {
         didFailProvisionalNavigation navigation: WKNavigation!,
         withError error: Error
     ) {
+        if let view = webView as? PageView, view.pendingPage === navigation { view.pendingPage = nil }
         let page = tab(for: webView)
         page?.extensionReturn.finished(navigation)
         _ = page?.finishTypedAddress(navigation)
@@ -13380,6 +13406,7 @@ extension Browser: WKNavigationDelegate, WKUIDelegate {
     }
 
     func webView(_ webView: WKWebView, didCommit navigation: WKNavigation!) {
+        if let view = webView as? PageView, view.pendingPage === navigation { view.pendingPage = nil }
         SessionCookies.activity(in: webView.configuration.websiteDataStore)
         // Another page now: what the one before was asked goes with it.
         // (Not at the start of a load: WebKit opens the connection before
@@ -13607,6 +13634,21 @@ extension Browser: WKNavigationDelegate, WKUIDelegate {
                 tab.go(to: plain)
                 return
             }
+        }
+        // A page that arrived and lost its connection before the last of
+        // its document came: WebKit has shown and run what did come, and
+        // ends the load with didFail (-1005 for a dropped connection). A
+        // page with something on it stays, as in Safari and Chrome; covered
+        // with "No connection.", a YouTube page went on playing under it
+        // until a reload (several videos opened in new tabs at once).
+        if !provisional, let tab, let web = tab.built, web === webView {
+            let document = tab.documentGeneration
+            let said = message(for: code)
+            web.evaluateInSearch(CutShort.script) { [weak tab] value in
+                guard let tab, tab.built === web, tab.documentGeneration == document, tab.failure == nil else { return }
+                if !CutShort.keepsPage(value) { tab.failure = said }
+            }
+            return
         }
         tab?.failure = message(for: code)
     }
