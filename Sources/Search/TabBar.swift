@@ -2343,12 +2343,12 @@ struct TabMenu: View {
         let count = picked.count
         if picked.allSatisfy({ $0.pin == nil && !$0.shy && !$0.bench }) { groupMenu }
         if picked.allSatisfy({ $0.pin == nil && $0.isWeb && !$0.shy }) {
-            Button("Pin \(count) Tabs") { for each in picked { browser.pin(each) } }
+            Button("Pin \(count) Tabs") { for each in picked { browser.pin(each) }; browser.clearTabSelection() }
             if browser.prefs.showsPinRows {
-                Button("Pin \(count) Tabs as Rows") { for each in picked { browser.pin(each, listed: true) } }
+                Button("Pin \(count) Tabs as Rows") { for each in picked { browser.pin(each, listed: true) }; browser.clearTabSelection() }
             }
         } else if picked.allSatisfy({ $0.pin != nil }) {
-            Button("Unpin \(count) Tabs") { for each in picked { browser.unpin(each) } }
+            Button("Unpin \(count) Tabs") { for each in picked { browser.unpin(each) }; browser.clearTabSelection() }
             pickedFolderMenu(picked)
         }
         if browser.showsSpaces, picked.allSatisfy({ !$0.bench && !$0.everywhere
@@ -2491,10 +2491,11 @@ struct TabMenu: View {
             }
             Button("Replace Pinned Page with Current URL") { browser.rehome(tab) }
                 .disabled(!tab.isWeb || tab.home.map { Browser.samePage($0, tab.address) } ?? false)
-            // A pinned pair can't be shared: a shared pin lives in every space,
-            // but the pair's partner wouldn't — one would stay here, breaking
-            // the pair in every other space.
-            if browser.prefs.showsSharedPins, browser.pinnedPair(of: tab) == nil {
+            // On a pinned Split View, every page of it goes (#2663): one page
+            // alone in every space would leave its partner here, breaking the
+            // split in every other space. A pin in a split with a page that
+            // isn't one (Add Page to Split View) goes alone, as it always has.
+            if browser.prefs.showsSharedPins {
                 Button(tab.everywhere ? "Only in This Space" : "Keep in Every Space") {
                     if tab.everywhere { browser.keepHere(tab) } else { browser.shareEverywhere(tab) }
                 }
@@ -2960,7 +2961,7 @@ struct MiddleClick: NSViewRepresentable {
         (view as? Catch)?.command = command
     }
 
-    final class Catch: NSView {
+    class Catch: NSView {
         var act: () -> Void = {}
         var command = false
         private var pressed = false
