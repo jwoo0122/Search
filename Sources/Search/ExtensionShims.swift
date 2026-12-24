@@ -2944,7 +2944,12 @@ enum ExtensionShims {
           if (!inContent) return track(connect(...args));
           // A content script's port goes keyed (see `keyed`), its name
           // carrying the key to the other end, which takes it off.
-          const at = typeof args[0] === "string" ? 1 : 0;
+          // connect(undefined or null, {name}) is Chrome's own extension too:
+          // webext-redux's Store opens its port with a null id. The info is
+          // still the second argument then, and never goes in the id's
+          // place: WebKit throws on that, and Keeper's script stopped
+          // there, on every page.
+          const at = args[0] && typeof args[0] === "object" ? 0 : args.length > 1 || typeof args[0] === "string" ? 1 : 0;
           const info = args[at] && typeof args[at] === "object" ? args[at] : {};
           const name = typeof info.name === "string" ? info.name : "";
           // From crypto: no page, and no other frame, can learn or guess it.
@@ -3376,14 +3381,18 @@ enum ExtensionShims {
         put(runtime, "sendMessage", (...args) => {
           const callback = typeof args[args.length - 1] === "function" ? args.pop() : null;
           // Never heard back by the one that sends it, so said for it.
-          if (!inContent) tell(typeof args[0] === "string" && args.length > 1 && typeof args[1] !== "function" ? args[1] : args[0], "passes");
+          // sendMessage(null, message) is the extension's own id left empty,
+          // as connect(null, {name}) is: the message is the second argument.
+          const named = typeof args[0] === "string" ? args.length > 1 && typeof args[1] !== "function" : args[0] == null && args[1] !== undefined;
+          const message = named ? args[1] : args[0];
+          if (!inContent) tell(message, "passes");
           checkWorker();
           const own = !(args[0] && typeof args[0] === "object" && Object.keys(args[0]).some((k) => k.startsWith("__search")));
           const first = send(...args).then((r) => { if (r !== undefined) heard = Date.now(); return r; });
           // Only a message for this extension's own worker: another
           // extension's silence says nothing about this one's.
           const original = own && (typeof args[0] !== "string" || args[0] === runtime.id) ? answered(args, first) : first;
-          const relayed = typeof args[0] !== "string" && own ? relay(args[0]) : null;
+          const relayed = typeof args[0] !== "string" && own ? relay(message) : null;
           return replied(firstReply(original, relayed), callback, "The message port closed before a response was received.");
         });
       }
@@ -5980,14 +5989,28 @@ enum ExtensionShims {
         const extensionPages = (origins) => origins.some((o) => /^((chrome|webkit)-extension|file):/i.test(String(o)));
         // <all_urls> is reached as *://*/* once given (see Extensions.fence).
         const websites = (origins) => origins.map((o) => (o === "<all_urls>" ? "*://*/*" : o));
+        // ftp:, ws: and wss: patterns, valid in Chrome, make WebKit throw
+        // the whole request away: Proton VPN's Next, which asks for them
+        // beside every website, closed its popup and led nowhere. Named by
+        // the manifest, they are left out of the question, as a permission
+        // nobody knows is: nothing is given for them, a site's sockets
+        // going with its http(s) pattern. Never named, the answer is no.
+        const otherScheme = (o) => /^(ftp|wss?):/i.test(String(o));
+        const schemesNamed = new Set([...(manifest.host_permissions || []), ...(manifest.optional_host_permissions || []),
+          ...named].filter(otherScheme).map((o) => String(o).toLowerCase().split(":")[0]));
+        const unnamedScheme = (origins) => origins.some((o) => otherScheme(o) && !schemesNamed.has(String(o).toLowerCase().split(":")[0]));
+        const asked = (origins) => origins.filter((o) => !otherScheme(o));
         put(p, "contains", withCb(async ({ permissions = [], origins = [] }) => {
-          origins = websites(origins);
+          if (unnamedScheme(origins)) return false;
+          origins = websites(asked(origins));
           const { theirs, mine, unknown } = split(permissions);
           if (unknown.length || extensionPages(origins)) return false;
           if (mine.length) { const have = await granted(); if (!mine.every((m) => have.has(m))) return false; }
           return theirs.length || origins.length ? contains({ permissions: theirs, origins }) : true;
         }));
         put(p, "request", withCb(async ({ permissions = [], origins = [] }) => {
+          if (unnamedScheme(origins)) return false;
+          origins = asked(origins);
           const { theirs, mine, unknown } = split(permissions);
           if (unknown.length || extensionPages(origins)) return false;
           if (mine.length) {
@@ -8567,7 +8590,7 @@ enum ExtensionShims {
     /// launches as Chrome keeps it. Search acts on two of them — an
     /// extension turning the browser's own offer to save passwords off,
     /// which is how every password manager asks Chrome to step aside, and
-    /// the proxy (ExtensionProxy.swift).
+    /// the proxy (ExtensionProxy.swift) — and refuses one it can't keep.
     private static func setting(_ api: String, _ details: [String: Any], extension id: String, owner: Extensions) throws -> Any? {
         let parts = api.split(separator: ":", maxSplits: 1).map(String.init)
         guard parts.count == 2 else { return nil }
@@ -8578,10 +8601,14 @@ enum ExtensionShims {
             // A proxy Search can't follow is refused now, as Chrome refuses
             // a malformed one, rather than taken and never used.
             if name == "proxy.settings" { try ExtensionProxyRules.checkWhenSet(details["value"]) }
+            try checkWhenSet(name, details["value"])
             mine[name] = details["value"]
         case "setting.clear":
             mine[name] = nil
         default:
+            // One kept by an older Search, before it was refused, isn't
+            // said to hold.
+            if (try? checkWhenSet(name, mine[name])) == nil { mine[name] = nil }
             let value = mine[name] ?? defaultSetting(name, owner: owner)
             return ["value": value ?? NSNull(), "levelOfControl": levelOfControl(name, set: mine[name] != nil, by: id, owner: owner)]
         }
@@ -8589,6 +8616,15 @@ enum ExtensionShims {
         if name == "proxy.settings" { BrowserProxy.shared.extensionsChanged(owner) }
         owner.objectWillChange.send()
         return nil
+    }
+
+    /// WebRTC kept to the proxy ("disable_non_proxied_udp"), as Tailchrome
+    /// asks with an exit node. Search's relay carries no WebRTC and calls
+    /// are kept working, so it is refused, and the extension knows; WebKit
+    /// already keeps local addresses from pages, as the other policies ask.
+    nonisolated static func checkWhenSet(_ name: String, _ value: Any?) throws {
+        guard name == "privacy.network.webRTCIPHandlingPolicy", value as? String == "disable_non_proxied_udp" else { return }
+        throw Unsupported(what: "Search doesn't keep WebRTC to the proxy: video calls go around it.")
     }
 
     /// Whose a setting is, as Chrome says it. The proxy can be held by
@@ -8637,6 +8673,9 @@ enum ExtensionShims {
             "webSQL": [WKWebsiteDataTypeWebSQLDatabases], "fileSystems": [WKWebsiteDataTypeFileSystem],
         ]
         for (key, on) in what where on { types.formUnion(map[key] ?? []) }
+        // As Clear Browsing Data does: no website kept behind the side panel
+        // writes back what goes, nor is its address left with history gone.
+        if what["history"] == true || !types.isEmpty { SidePanelPages.shared.forgetKept() }
         // The window's profile's sites: its spaces' stores, never another
         // profile's (see Profiles.swift).
         let stores = Spaces.stores(of: browser.profileID)
