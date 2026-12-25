@@ -507,8 +507,11 @@ final class Browser: NSObject, ObservableObject {
         Engine.url(for: text, template: prefs.engine.template(custom: prefs.customEngine))
     }
 
-    func destination(for typed: String) -> URL? {
-        if let site = siteChip { return site.url(for: typed) }
+    /// `site`: the one picked in the address field, given by that field
+    /// alone. A tab's own editor, Paste and Go and the launcher show none,
+    /// so their words go where they always did (#2771).
+    func destination(for typed: String, site: SearchSite? = nil) -> URL? {
+        if let site { return site.url(for: typed) }
         if let url = Address.file(from: typed) ?? Address.url(from: typed) { return url }
         if let (keyword, rest) = Keyword.match(typed, in: prefs.keywords),
            let url = Engine.url(for: rest, template: keyword.template) {
@@ -584,7 +587,8 @@ final class Browser: NSObject, ObservableObject {
         }
     }
     /// The field was raised by ⌘L over a peek: it shows the peek's address,
-    /// and Return takes the peek there, not the tab underneath (idea 691).
+    /// or the words brought from ⌘K, and Return takes the peek there, not
+    /// the tab underneath (idea 691).
     private(set) var editingPeek = false
     /// True while the field is up over a page for a tab that doesn't exist
     /// yet (Settings › General › New tab in a floating field): Return opens
@@ -880,11 +884,11 @@ final class Browser: NSObject, ObservableObject {
 
     func openFind() {
         if toLittle("edit.find") { return }
-        if active?.page?.kind == .settings {
+        if tabInFront?.page?.kind == .settings {
             settingsFind += 1
             return
         }
-        guard active?.isWeb == true else { return }
+        guard tabInFront?.isWeb == true else { return }
         finding = true
         findFocus += 1
     }
@@ -895,7 +899,7 @@ final class Browser: NSObject, ObservableObject {
         resetFindState()
         // The keyboard back to the page, as in Safari. Left with the window,
         // the Mac's keyboard navigation handed it to the first button next.
-        if let web = active?.built, let window = web.window,
+        if let web = tabInFront?.built, let window = web.window,
            window.firstResponder === window || window.firstResponder is NSText {
             window.makeFirstResponder(web)
         }
@@ -903,7 +907,8 @@ final class Browser: NSObject, ObservableObject {
 
     func look(forward: Bool, showsIndicator: Bool = true) {
         findIndicator.dismiss()
-        guard let tab = active else {
+        // The page being read: a peek, while it is over the tab's (#2799).
+        guard let tab = tabInFront else {
             missed = false
             findResult = nil
             return
@@ -947,7 +952,7 @@ final class Browser: NSObject, ObservableObject {
         findSteps = 0
         Task { [weak self, weak web] in
             guard let self else { return }
-            guard let web, self.activeID == spec.tab, self.active?.built === web else {
+            guard let web, self.tabInFront?.id == spec.tab, self.tabInFront?.built === web else {
                 if self.findAsking == asking { self.findAsking = nil }
                 return
             }
@@ -964,7 +969,7 @@ final class Browser: NSObject, ObservableObject {
             guard self.findAsking == asking else { return }
             self.findAsking = nil
             if !result.stale, self.findGeneration == generation, self.findSpec == spec,
-               self.activeID == spec.tab, self.active?.built === web {
+               self.tabInFront?.id == spec.tab, self.tabInFront?.built === web {
                 self.findResult = result
                 self.missed = result.available && !result.found
                     && (!result.nativeFallback || !spec.wholeWords || result.wholeWordsAvailable)
@@ -1017,8 +1022,15 @@ final class Browser: NSObject, ObservableObject {
         if let web { clearFind(on: web) }
         guard retryOnActiveTab, finding,
               !needle.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
-              let tab = active, !tab.loading, tab.isWeb else { return }
+              let tab = tabInFront, !tab.loading, tab.isWeb else { return }
         look(forward: true, showsIndicator: false)
+    }
+
+    /// A peek came over the page or went: an open find bar goes with the
+    /// page now in front, as it does from one tab to the next (#2799).
+    func followFind() {
+        guard finding || findSpec != nil, findSpec?.tab != tabInFront?.id else { return }
+        invalidateFindPage(retryOnActiveTab: true)
     }
 
     /// ⌘⇧M. Whatever is making noise in this tab stops making noise.
@@ -4218,12 +4230,32 @@ final class Browser: NSObject, ObservableObject {
     /// Follow the native title bar when it is used and the menu bar is set
     /// to push the page down (#2112).
     var revealPush: CGFloat { ownLights || prefs.menuBarOverPage ? 0 : revealInset }
-    /// How far down the tabs hidden with ⌘S come out in full screen where
-    /// the menu bar lies over the window instead (#2718): under what came
-    /// down, or with Search's own buttons, whose title bar isn't measured,
-    /// under the menu bar.
+    /// True while the pointer at the top screen edge brought down macOS's
+    /// auto-hidden desktop menu bar over a top-snapped window.
+    @Published var desktopMenuDropped = false
+    /// Test override for whether the screen's desktop menu bar is auto-hidden.
+    var testAutoHiddenMenuBar: Bool?
+
+    var desktopMenuOverlap: CGFloat {
+        guard !fullScreen, folded, !prefs.sidebar, let window else { return 0 }
+        let screen = window.screen
+        // Nothing kept for a menu bar at the top, on a screen that has one:
+        // with one space across the displays, only the first does.
+        let autoHidden = testAutoHiddenMenuBar ?? screen.map {
+            abs($0.visibleFrame.maxY - $0.frame.maxY) < 0.5 && (NSScreen.screensHaveSeparateSpaces || $0 == NSScreen.screens.first)
+        } ?? false
+        guard autoHidden else { return 0 }
+        let above = screen.map { max(0, $0.frame.maxY - window.frame.maxY) } ?? 0
+        return Fold.menuOverlap(menuBar: max(NSApp.mainMenu?.menuBarHeight ?? 0, NSStatusBar.system.thickness),
+                                above: above)
+    }
+
+    /// How far down the tabs hidden with ⌘S come out where the menu bar lies
+    /// over the window (#2718): in full screen under what came down, or on
+    /// the desktop when the pointer brought down an auto-hidden menu bar.
     var stripDrop: CGFloat {
-        guard fullScreen, folded, !prefs.sidebar, revealPush == 0 else { return 0 }
+        guard folded, !prefs.sidebar, revealPush == 0 else { return 0 }
+        if !fullScreen { return desktopMenuDropped ? desktopMenuOverlap : 0 }
         guard ownLights else { return prefs.menuBarOverPage ? revealInset : 0 }
         guard let window, let screen = window.screen else { return 0 }
         return Fold.menuOverlap(menuBar: max(NSApp.mainMenu?.menuBarHeight ?? 0, NSStatusBar.system.thickness),
@@ -4877,6 +4909,21 @@ final class Browser: NSObject, ObservableObject {
                 for tab in tabs + parkedTabs {
                     tab.arm(hiding: curtain.css(on: curtain.host(of: tab.address)))
                     tab.built?.evaluateInSearch(on ? VideoKeys.script : VideoKeys.off)
+                }
+            }
+            .store(in: &bag)
+
+        // And for a video scrolled past (see ScrolledPast.swift), once the
+        // setting is written, which `arm` reads.
+        prefs.$floatsScrolled
+            .dropFirst()
+            .receive(on: DispatchQueue.main)
+            .sink { [weak self] on in
+                guard let self else { return }
+                if !on { scrolledOut = false }
+                for tab in tabs + parkedTabs {
+                    tab.arm(hiding: curtain.css(on: curtain.host(of: tab.address)))
+                    tab.built?.evaluateInSearch(on ? ScrolledPast.watch : ScrolledPast.off)
                 }
             }
             .store(in: &bag)
@@ -7004,9 +7051,10 @@ final class Browser: NSObject, ObservableObject {
         // Before ⌘K is put away below: its words were for finding a tab, not
         // a draft for the blank one it was pressed on.
         if tab.id != activeID, !summoning, let here = active, here.isBlank { here.draft = typed }
-        cancelTabEdit()
-        summoning = false
-        suggesting = nil
+        // Only what is set is put away: each of these tells the whole window.
+        if editingTab != nil { cancelTabEdit() }
+        if summoning { summoning = false }
+        if suggesting != nil { suggesting = nil }
         // Back on a tab with the caret still in a box, the list may come again.
         looked = nil
         guard tab.id != activeID else { return }
@@ -7017,7 +7065,8 @@ final class Browser: NSObject, ObservableObject {
         // Coming back to the tab whose video is out brings it home first, so
         // it is never lifted and landed in the same breath.
         if floating == tab.id { land() }
-        if pictured == tab.id { unpicture(tab) }
+        // Not one scrolled past: back in the page, it would play out of sight.
+        if pictured == tab.id, !scrolledOut { unpicture(tab) }
         if floatPrevious { leaving() }
         // Landed on, not picked, its page awake in another window: it stays
         // there, and this tab says so (Twins.showsAway).
@@ -9475,7 +9524,9 @@ final class Browser: NSObject, ObservableObject {
     /// A new tab's site tile whose page is pinned in this space: that pin,
     /// rather than the page a second time in a tab of its own (#1854). Its
     /// home address, or the page it is on now. ⌘-click still opens a tab.
-    func openTile(_ url: URL, behind: Bool = NSApp.currentEvent?.modifierFlags.contains(.command) ?? false) {
+    func openTile(_ url: URL, behind: Bool? = nil) {
+        let behind = behind ?? NSApp.currentEvent?.modifierFlags.contains(.command) ?? false
+
         if !behind, let pin = pinned(at: url) {
             editing = false
             typed = ""
@@ -9485,6 +9536,30 @@ final class Browser: NSObject, ObservableObject {
         } else {
             openBookmark(url)
         }
+    }
+
+    /// A bookmark in the sidebar. With Bookmarks go to their open tab on,
+    /// a plain click selects the tab of this space already on it, the one in
+    /// front first. Nothing ties that tab to the bookmark. ⌘ opens another.
+    func openSideBookmark(_ url: URL, behind: Bool? = nil) {
+        let behind = behind ?? NSApp.currentEvent?.modifierFlags.contains(.command) ?? false
+        let candidates = [active].compactMap { $0 } + tabs
+        if prefs.sideBookmarksReuse, !behind, let tab = candidates.first(where: {
+            !$0.shy && !$0.bench && !hides($0) && shows(url, in: $0)
+        }) {
+            editing = false
+            typed = ""
+            select(entry(tab), taking: true)
+        } else {
+            openBookmark(url)
+        }
+    }
+
+    /// Whether `tab` is on `url`, or asked for it and was redirected. `built`,
+    /// not `web`, so looking never wakes a sleeping tab.
+    private func shows(_ url: URL, in tab: Tab) -> Bool {
+        Browser.samePage(url, tab.address)
+            || Browser.samePage(url, tab.built?.backForwardList.currentItem?.initialURL)
     }
 
     /// The pin of this space kept for `url`, or on it.
@@ -10125,7 +10200,7 @@ final class Browser: NSObject, ObservableObject {
 
     func returnSpaceVideo() {
         if let id = floating, visibleTabIDs.contains(id) { land() }
-        if let id = pictured, visibleTabIDs.contains(id) { unpicture() }
+        if let id = pictured, visibleTabIDs.contains(id), !scrolledOut { unpicture() }
     }
 
     private func finishSpaceFloat(_ request: UUID?, tab: Tab, system: Bool, frame: WKFrameInfo? = nil) -> Bool {
@@ -10271,7 +10346,7 @@ final class Browser: NSObject, ObservableObject {
     private func returnLiftedAway() {
         defer { liftedAway = false }
         if liftedAway, let id = floating, id == activeID { land() }
-        if liftedAway, let id = pictured, id == activeID { unpicture() }
+        if liftedAway, let id = pictured, id == activeID, !scrolledOut { unpicture() }
     }
 
     /// ⌘⇧P, for lifting one out by hand.
@@ -10280,6 +10355,12 @@ final class Browser: NSObject, ObservableObject {
         guard spaceFloat.pending == nil else { return }
         if floater.showing {
             land()
+            return
+        }
+        // One scrolled past is in picture in picture whichever is chosen.
+        if scrolledOut, let tab = [active, otherPane].compactMap({ $0 }).first(where: { $0.id == pictured }) {
+            unpicture(tab)
+            tab.built?.evaluateInSearch(ScrolledPast.toVideo)
             return
         }
         if prefs.floatStyle == .system {
@@ -10293,16 +10374,39 @@ final class Browser: NSObject, ObservableObject {
     /// (Settings › General › The floating video), to bring back when you
     /// return to it, as Search's own window lands.
     private(set) var pictured: Tab.ID? {
-        didSet { if pictured != oldValue { picturedFrame = nil } }
+        didSet {
+            guard pictured != oldValue else { return }
+            picturedFrame = nil
+            scrolledOut = false
+        }
     }
+    /// `pictured` went there because its page was scrolled past it: it comes
+    /// back when it is in sight again, not when its tab is.
+    private(set) var scrolledOut = false
     /// The subframe holding `pictured`, when the video lives in an iframe (#851).
     private(set) var picturedFrame: WKFrameInfo?
     /// The subframe holding `floating`, when the video lives in an iframe (#851).
     private(set) var floatingFrame: WKFrameInfo?
 
+    /// The page in `tab` was scrolled past its playing video, or back to it
+    /// (ScrolledPast.swift). macOS has one picture in picture: another video
+    /// already out stays the one.
+    func scrolled(_ tab: Tab, past: Bool) {
+        if Store.testing { return ScrolledPast.said.append(past) }
+        guard past else {
+            if pictured == tab.id, scrolledOut { unpicture(tab) }
+            return
+        }
+        guard prefs.floatsScrolled, !floater.showing, spaceFloat.pending == nil,
+              window?.occlusionState.contains(.visible) == true, !Self.windowAway(window),
+              !Browsers.all.contains(where: { $0.hasPictureInPicture }) else { return }
+        picture(tab, quietly: true, scrolled: true)
+    }
+
     /// The video playing in `tab` into picture in picture (NativePiP).
     /// `toggle`: ⇧⌘P, which also brings one back.
-    private func picture(_ tab: Tab?, quietly: Bool, toggle: Bool = false, otherwise: Tab? = nil, spaceRequest: UUID? = nil) {
+    private func picture(_ tab: Tab?, quietly: Bool, toggle: Bool = false, otherwise: Tab? = nil, spaceRequest: UUID? = nil,
+                         scrolled: Bool = false) {
         guard let tab, !tab.isBlank, !tab.asleep, tab.web.fullscreenState == .notInFullscreen else {
             if let otherwise { picture(otherwise, quietly: quietly, toggle: toggle, spaceRequest: spaceRequest) }
             else if let spaceRequest { _ = spaceFloat.finish(spaceRequest) }
@@ -10323,7 +10427,7 @@ final class Browser: NSObject, ObservableObject {
         }
         candidates.append(nil)
         candidates.append(contentsOf: tab.mediaFrames.reversed().map { Optional($0) })
-        let script = NativePiP.script(toggle: toggle)
+        let script = NativePiP.script(toggle: toggle, scrolled: scrolled)
         var sawRefused = false
 
         func finish() {
@@ -10356,6 +10460,7 @@ final class Browser: NSObject, ObservableObject {
                         if self.finishSpaceFloat(spaceRequest, tab: tab, system: true, frame: frame) {
                             self.pictured = tab.id
                             self.picturedFrame = frame
+                            self.scrolledOut = scrolled
                             if tab.built === page { tab.expectPictureInPicture() }
                         }
                         finish()
@@ -10455,12 +10560,14 @@ final class Browser: NSObject, ObservableObject {
             switchSpace(to: space)
         }
         guard tabs.contains(where: { $0 === tab }) else { return }
+        let scrolled = pictured == tab.id && scrolledOut
         if pictured == tab.id {
             pictured = nil
             picturedFrame = nil
         }
         liftedAway = false
         select(tab, floatPrevious: false)
+        if scrolled { tab.built?.evaluateInSearch(ScrolledPast.toVideo) }
         Browsers.show(self)
         // The system PiP button can be clicked while another app is active.
         // Bring Search forward the same way as the floating window's button.
@@ -10497,6 +10604,11 @@ final class Browser: NSObject, ObservableObject {
                 return
             }
             return picture(tab, quietly: quietly, otherwise: otherwise, spaceRequest: spaceRequest)
+        }
+        // One scrolled past is out already, in picture in picture.
+        if quietly, scrolledOut {
+            if let spaceRequest { _ = spaceFloat.finish(spaceRequest) }
+            return
         }
         // A tab just put down with ⌘W has no page to lift a video out of, and
         // asking it would only build an empty view to ask.
@@ -11498,7 +11610,7 @@ final class Browser: NSObject, ObservableObject {
     /// On a blank tab that tab takes it, as before; over a page, a new tab.
     private func switcherFallback() -> Suggestion? {
         let words = typed.trimmingCharacters(in: .whitespaces)
-        guard !words.isEmpty, let url = destination(for: words) else { return nil }
+        guard !words.isEmpty, let url = destination(for: words, site: siteChip) else { return nil }
         let isAddress = Address.file(from: words) ?? Address.url(from: words) != nil
         let here = active?.isBlank ?? true
         let title = isAddress
@@ -11540,7 +11652,7 @@ final class Browser: NSObject, ObservableObject {
             .filter { (front || $0.id != activeID) && !$0.isBlank && !hides($0) }
             .filter { tab in
                 guard !needle.isEmpty else { return true }
-                let address = tab.address.map { Address.pretty($0) } ?? ""
+                let address = tab.address.map { Address.pretty($0).lowercased() } ?? ""
                 let raw = (tab.name ?? "").isEmpty ? tab.title.lowercased() : ""
                 return tab.label.lowercased().contains(needle) || raw.contains(needle) || address.contains(needle)
             }
@@ -11558,13 +11670,23 @@ final class Browser: NSObject, ObservableObject {
             }
     }
 
+    /// Whether taking this row goes to a tab already open, for the row to say.
+    func switchesToTab(_ offer: Suggestion) -> Bool {
+        guard !offer.kind.isCommand, let id = offer.tab, id != activeID,
+              let tab = tabs.first(where: { $0.id == id }) else { return false }
+        // A tab offered to an empty pane is brought into the pair instead.
+        if let blank = active, blank.isBlank, split(for: blank) != nil,
+           tab.shy == blank.shy, split(for: tab)?.contains(blank.id) != true { return false }
+        return true
+    }
+
     /// A row clicked in the list, taken directly rather than through the
     /// keyboard's selection. The pointer and the arrow keys are answering the
     /// same question but must not share an answer: a list that appears under a
     /// resting cursor would otherwise rewrite the field before you had moved.
     func take(_ offer: Suggestion) {
         // ⌘K's own last row, chosen with the pointer: a new tab, as Return.
-        let aside = summoning && active?.isBlank == false
+        let fromSwitcher = summoning && active?.isBlank == false
         summoning = false
         if case .command(let command) = offer.kind {
             command.run(on: self)
@@ -11577,10 +11699,14 @@ final class Browser: NSObject, ObservableObject {
             } else {
                 select(tab, taking: true)
             }
-        } else if launching || aside {
-            open(offer.url, foreground: true, from: active, loose: true)
+        } else if let page = InternalPage(url: offer.url) {
+            // Search's own page has a tab of its own, as with Return: the
+            // empty tab ⌘K was raised over became it. ⌘T's field is done with
+            // first, or its words were kept for the next one.
+            launching = false
+            show(page)
         } else {
-            (active ?? tabs.first)?.go(to: offer.url)
+            goFromField(to: offer.url, fromSwitcher: fromSwitcher, aside: false, front: false, typedAddress: false)
         }
         editing = false
         typed = ""
@@ -11654,8 +11780,9 @@ final class Browser: NSObject, ObservableObject {
         summoning = false
         launching = false
         // A peek in front is the page being read: its address, not the
-        // one of the tab underneath (idea 691).
-        let peek = words == nil && peekInFront && addressForField(inPeek: true) != nil
+        // one of the tab underneath (idea 691). Words brought along go to it
+        // too: they took the tab underneath somewhere else, out of sight.
+        let peek = peekInFront && addressForField(inPeek: true) != nil
         typed = words ?? shownAddress(inPeek: peek)
         editing = true
         editingPeek = peek
@@ -11715,17 +11842,13 @@ final class Browser: NSObject, ObservableObject {
             refusals += 1
             return true
         }
+        let fromSwitcher = summoning && active?.isBlank == false
         summoning = false
         siteChip = nil
         picked = nil
-        if launching {
-            // The floating new tab, as Return: a tab of its own.
-            open(url, foreground: true, from: active, loose: true)
-        } else {
-            (active ?? tabs.first)?.go(to: url)
-        }
-        editing = false
-        typed = ""
+        // Where Return goes from this field: a tab of its own, the peek or
+        // the page in front.
+        goFromField(to: url, fromSwitcher: fromSwitcher, aside: false, front: false, typedAddress: false)
         return true
     }
 
@@ -11756,6 +11879,10 @@ final class Browser: NSObject, ObservableObject {
                         guessed: address && !text.contains("://"))
             return
         }
+        // With a site in ⌘T's field, ⌘Return and ⇧⌘Return are Return: the tab
+        // is new either way. Taken as a link opened from the page underneath,
+        // it stayed behind that page, in its group.
+        let aside = aside && !(launching && siteChip != nil)
         // Words given to ⌘K over a page go to a new tab (see switcherFallback).
         let fromSwitcher = summoning && active?.isBlank == false
         // A page already open is switched to, not opened again.
@@ -11815,7 +11942,7 @@ final class Browser: NSObject, ObservableObject {
         } else if ending != nil {
             target = History.finishedPlace(completed, among: offers) ?? Address.url(from: completed)
         } else {
-            target = destination(for: typed)
+            target = destination(for: typed, site: siteChip)
         }
 
         guard let url = target else {
@@ -13631,10 +13758,8 @@ extension Browser: WKNavigationDelegate, WKUIDelegate {
         // A page that went somewhere else starts a new run of links.
         if linkRun?.opener == tab.id { linkRun = nil }
         tab.extensionReturn.finished(navigation)
-        if tab.id == activeID {
-            invalidateFindPage(retryOnActiveTab: false)
-            linkStatus.dismiss()
-        }
+        if tab.id == tabInFront?.id { invalidateFindPage(retryOnActiveTab: false) }
+        if tab.id == activeID { linkStatus.dismiss() }
         tab.failure = nil
         tab.typing = false
         // Whatever you last set this site to, before it draws a single frame

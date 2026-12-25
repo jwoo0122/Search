@@ -94,6 +94,7 @@ struct SettingsTransfer: Codable, Equatable {
             "hidesBookmarksDoor": \.hidesBookmarksDoor,
             "hidesProfileDoor": \.hidesProfileDoor,
             "hidesNewTabRow": \.hidesNewTabRow,
+            "newTabRowOnTop": \.newTabRowOnTop,
 
             "showsTabShortcuts": \.showsTabShortcuts,
             "showsTabMemory": \.showsTabMemory,
@@ -110,6 +111,7 @@ struct SettingsTransfer: Codable, Equatable {
             "spaceHeading": \.spaceHeading,
             "spreadDoor": \.spreadDoor,
             "bookmarksInSidebar": \.bookmarksInSidebar,
+            "sideBookmarksReuse": \.sideBookmarksReuse,
             "bookmarksNewTabOnly": \.bookmarksNewTabOnly,
             "bookmarksIconsOnly": \.bookmarksIconsOnly,
 

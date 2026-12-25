@@ -312,7 +312,6 @@ enum Retired {
         .init(key: "reader.twins", icon: "doc.text", title: "Read the site's own Markdown", builtIn: false),
         .init(key: "field.hidesPage", icon: "rectangle.fill", title: "Hide the page behind the field", builtIn: false),
         .init(key: "tabs.clickAddressOnly", icon: "character.cursor.ibeam", title: "Clicking the tab you're on edits its address only", builtIn: false),
-        .init(key: "pages.bounce", icon: "arrow.up.and.down", title: "Bounce at the top and bottom", builtIn: false),
     ]
 
     /// The choice a line holds, nil where there is none. pins.keep reads its
@@ -381,7 +380,6 @@ extension Preferences {
         case "reader.twins": return \.readsTwins
         case "field.hidesPage": return \.fieldHidesPage
         case "tabs.clickAddressOnly": return \.tabClickAddressOnly
-        case "pages.bounce": return \.bounces
         default: return nil
         }
     }
@@ -1018,6 +1016,10 @@ final class Preferences: ObservableObject {
     /// The New tab row under the column's tabs, for whoever opens them with
     /// ⌘T or a double-click below the tabs (#1846). Shown unless hidden.
     @Published var hidesNewTabRow: Bool { didSet { store.set(hidesNewTabRow, forKey: "column.newTab.hidden") } }
+    /// The New tab row above the column's tabs instead of under the last
+    /// tab, wherever new tabs open. Off unless chosen; New tab position on
+    /// Top still puts it there too (#2080).
+    @Published var newTabRowOnTop: Bool { didSet { store.set(newTabRowOnTop, forKey: "column.newTab.top") } }
     /// The profile's badge is drawn: several profiles, and not hidden.
     var showsProfileDoor: Bool { Profiles.shared.several && !hidesProfileDoor }
     /// Tabs you haven't pinned, named or grouped close once left alone this
@@ -1644,7 +1646,8 @@ final class Preferences: ObservableObject {
         }
     }
     /// Pages bounce at their top and bottom, as in Safari, rather than stop
-    /// there (see Swipe.calm). Off unless asked for.
+    /// there (see Swipe.calm). Off unless asked for. Its switch was out of
+    /// Settings from 27 Nov 2026 to 24 Dec: a line kept from before stands.
     @Published var bounces: Bool {
         didSet {
             store.set(bounces, forKey: "pages.bounce")
@@ -1945,6 +1948,11 @@ final class Preferences: ObservableObject {
     @Published var bookmarksInSidebar: Bool {
         didSet { store.set(bookmarksInSidebar, forKey: "bookmarks.side") }
     }
+    /// A click on a bookmark in the sidebar goes to the tab already on it.
+    /// Off unless asked for.
+    @Published var sideBookmarksReuse: Bool {
+        didSet { store.set(sideBookmarksReuse, forKey: "bookmarks.side.reuse") }
+    }
     /// The bookmarks bar above the page only while the tab on screen is a
     /// new one, as Chrome's and Edge's "Only on new tab" (idea 1082). Off
     /// unless asked for.
@@ -2012,6 +2020,14 @@ final class Preferences: ObservableObject {
     /// back when Search does (see Browser.appLeft). Off unless asked for.
     @Published var floatsAway: Bool {
         didSet { store.set(floatsAway, forKey: "float.away") }
+    }
+    /// And when the page is scrolled past it, back once it is in sight again
+    /// (see ScrolledPast.swift). Off unless asked for.
+    @Published var floatsScrolled: Bool {
+        didSet {
+            store.set(floatsScrolled, forKey: ScrolledPast.key)
+            NativePiP.allowEverywhere()
+        }
     }
     /// Videos wait for a click instead of starting by themselves, as Safari's
     /// Never Auto-Play has it (see Web.configuration). Off unless asked for.
@@ -2571,6 +2587,7 @@ final class Preferences: ObservableObject {
         hidesExtensionsDoor = store.bool(forKey: "foot.extensions.hidden")
         hidesBookmarksDoor = store.bool(forKey: "foot.bookmarks.hidden")
         hidesNewTabRow = store.bool(forKey: "column.newTab.hidden")
+        newTabRowOnTop = store.bool(forKey: "column.newTab.top")
         hidesProfileDoor = store.bool(forKey: "foot.profile.hidden")
         tabLife = TabLife(rawValue: store.integer(forKey: "tabs.close.after")) ?? .never
         sleepPace = SleepPace.chosen
@@ -2760,6 +2777,7 @@ final class Preferences: ObservableObject {
         floatMinimizes = minimizes
         Float.minimizes = minimizes
         floatsAway = store.bool(forKey: "float.away")
+        floatsScrolled = store.bool(forKey: ScrolledPast.key)
         floatsOnLeave = store.object(forKey: "float.leave") as? Bool ?? true
         panelSite = store.string(forKey: "panel.site") ?? ""
         keepsPanelSite = store.bool(forKey: "panel.keeps")
@@ -2818,6 +2836,7 @@ final class Preferences: ObservableObject {
         linkChoices = (store.array(forKey: "links.ask.last") ?? []).compactMap(LinkChooser.Choice.init(plist:))
         bookmarksBar = store.bool(forKey: "bookmarks.bar")
         bookmarksInSidebar = store.bool(forKey: "bookmarks.side")
+        sideBookmarksReuse = store.bool(forKey: "bookmarks.side.reuse")
         bookmarksIconsOnly = store.bool(forKey: "bookmarks.iconsOnly")
         bookmarksNewTabOnly = store.bool(forKey: "bookmarks.newTabOnly")
         bookmarksFromMenu = store.bool(forKey: "bookmarks.fromMenu")
@@ -2865,7 +2884,7 @@ final class Preferences: ObservableObject {
         let glides = store.object(forKey: "wheel.smooth") as? Bool ?? false
         wheelGlides = glides
         WheelGlide.on = glides
-        let bouncing = Retired.off("pages.bounce", store)
+        let bouncing = store.bool(forKey: "pages.bounce")
         bounces = bouncing
         Swipe.bounces = bouncing
         // "pages.120" was a switch before it was three choices: on is now
@@ -3019,7 +3038,7 @@ final class Preferences: ObservableObject {
         take(\.glassStyle, "window.glass.style", store.string(forKey: "window.glass.style").flatMap(GlassStyle.init), or: .frosted)
         take(\.liquidTabs, store.bool(forKey: "tabs.liquid"))
         take(\.liquidPins, store.object(forKey: "tabs.liquid.pins") as? Bool ?? true)
-        take(\.bounces, Retired.off("pages.bounce", store))
+        take(\.bounces, store.bool(forKey: "pages.bounce"))
         Swipe.bounces = bounces
         take(\.glyph, "glyph", store.string(forKey: "glyph").flatMap(Glyph.init), or: Glyph.standard)
         take(\.tabsGive, Retired.off("tabs.give", store))
@@ -3037,6 +3056,7 @@ final class Preferences: ObservableObject {
         take(\.spacesOnCommand, store.bool(forKey: Preferences.spacesOnCommandKey))
         take(\.bookmarksBar, store.bool(forKey: "bookmarks.bar"))
         take(\.bookmarksInSidebar, store.bool(forKey: "bookmarks.side"))
+        take(\.sideBookmarksReuse, store.bool(forKey: "bookmarks.side.reuse"))
         take(\.bookmarksIconsOnly, store.bool(forKey: "bookmarks.iconsOnly"))
         take(\.bookmarksNewTabOnly, store.bool(forKey: "bookmarks.newTabOnly"))
         take(\.folderKeepsOpen, store.bool(forKey: "pins.folderKeepsOpen"))

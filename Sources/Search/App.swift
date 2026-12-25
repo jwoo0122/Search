@@ -189,7 +189,7 @@ struct SearchApp: App {
                 Button("Find on Page…") { browser.openFind() }
                     .shortcut("edit.find")
                     // On the Settings tab, ⌘F finds a setting.
-                    .disabled(!(browser.active?.isWeb ?? false) && browser.active?.page?.kind != .settings)
+                    .disabled(!(browser.tabInFront?.isWeb ?? false) && browser.tabInFront?.page?.kind != .settings)
                 Button("Find Next") { browser.look(forward: true) }
                     .shortcut("edit.findNext")
                     .disabled(!browser.finding)
@@ -1020,7 +1020,7 @@ struct ContentView: View {
                 // Developer Mode's bar, for a site in it (DevMode.swift).
                 .overlay(alignment: .bottomTrailing) { DevBar(browser: browser, tab: tab) }
                 .overlay(alignment: .topTrailing) {
-                    if browser.finding {
+                    if browser.finding, !browser.peekInFront {
                         FindBar(browser: browser)
                             .transition(.move(edge: .top).combined(with: .opacity))
                     }
@@ -1340,13 +1340,12 @@ struct ContentView: View {
         .animation(Motion.settle, value: browser.cardOffering)
     }
 
-    /// A field centred on the window (Settings › The field in the middle of
-    /// the window) keeps clear of the column out beside it. In a window too
-    /// narrow for that, it is centred on the page beside the column instead,
-    /// rather than lying over the column's tabs (#2254).
-    private func windowFieldInset(for width: CGFloat) -> CGFloat {
-        guard sidebar, !Omnibox.clearsColumn(window: width, column: columnRoom) else { return 0 }
-        return columnRoom
+    /// Keep a window-centred address field clear of the column. It follows
+    /// the edge continuously as the available room changes; in genuinely
+    /// narrow windows it is fitted to the page beside the column (#2254).
+    private func windowFieldInset(for width: CGFloat, scale: CGFloat = 1) -> CGFloat {
+        guard sidebar else { return 0 }
+        return Omnibox.columnInset(window: width, column: columnRoom, scale: scale)
     }
 
     /// The address field: raised over a page by ⌘L or ⌘K, and standing on its
@@ -1372,7 +1371,8 @@ struct ContentView: View {
             SwipeSided(side: browser.aheadDrawn) { _ in
                 if let tab = browser.windowBlankID {
                     ActiveWindowWidth(windowRoom: windowRoom) { width in
-                        let inset = windowFieldInset(for: width)
+                        let scale = Omnibox.themedTuning(browser.prefs, high: false)?.fieldSize.scale ?? 1
+                        let inset = windowFieldInset(for: width, scale: scale)
                         BlankField(browser: browser, tab: tab)
                             .padding(.leading, sideOnRight ? 0 : inset)
                             .padding(.trailing, sideOnRight ? inset : 0)
@@ -2506,6 +2506,11 @@ struct ContentView: View {
                         return true
                     }
                     browser.dismiss()
+                    return true
+                }
+                // So is the find bar, over the page it looks in.
+                if browser.finding, !browser.peekMission {
+                    browser.closeFind()
                     return true
                 }
                 browser.dismissPeek()
