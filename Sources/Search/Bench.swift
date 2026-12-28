@@ -771,11 +771,12 @@ final class Bench {
 
         case "dnsfail":
             // Test run: the next TIMES loads of HOST fail as if its name
-            // couldn't be looked up (DNSRetry); "network": true, as if the
+            // couldn't be looked up, or with "code" (DNSRetry); "network": true, as if the
             // Mac's network had just changed. What is left to fail.
             guard Store.testing else { answer(["error": "dnsfail only works on a --test run"]); return }
             if let host = (request["host"] as? String)?.lowercased() {
                 DNSRetry.testFailures[host] = request["times"] as? Int ?? 1
+                DNSRetry.testCode = request["code"] as? Int ?? NSURLErrorCannotFindHost
             }
             if request["network"] as? Bool == true { DNSRetry.networkChanged() }
             answer(["left": DNSRetry.testFailures])
@@ -4391,6 +4392,8 @@ final class Bench {
             // (none: the list stepped aside), Search's own and Apple's by
             // name, for the narrowing as you type.
             out["typed"] = list.typed
+            // Put away with Escape, the caret still in the box.
+            out["away"] = browser.accountsAway?.tab == list.tab
             out["drawn"] = (browser.suggestionShown?.choices ?? []).compactMap { choice -> String? in
                 switch choice {
                 case .login(let login): login.user
@@ -5505,7 +5508,8 @@ final class Bench {
                 let x = Int((f.minX - first.minX).rounded()), y = Int((f.minY - first.minY).rounded())
                 let shown = Int((f.intersection(first).width / f.width * 100).rounded())
                 let buttons = controls.subviews.compactMap { $0 as? NSButton }.filter { !$0.isHidden }.count
-                return ["x": x, "y": y, "width": Int(f.width), "height": Int(f.height), "screens": made, "shown": shown, "buttons": buttons]
+                let time = controls.subviews.compactMap { $0 as? NSTextField }.first { !$0.isHidden }?.stringValue ?? ""
+                return ["x": x, "y": y, "width": Int(f.width), "height": Int(f.height), "screens": made, "shown": shown, "buttons": buttons, "time": time]
             }
             // Where it goes on its way, every few milliseconds for a second
             // and a bit: how far out it swings, and where it comes to rest.
@@ -5598,6 +5602,29 @@ final class Bench {
                     if type == .leftMouseDown { controls.mouseDown(with: e) } else { controls.mouseUp(with: e) }
                 }
                 follow { answer($0) }
+            case "drag":
+                // The pointer over the window, then pressed at X, Y from its
+                // bottom left, pulled DX, DY and let go. `time` is the one
+                // shown just before that.
+                guard args.count == 4 else { answer(["error": "float drag X Y DX DY"]); return }
+                func press(_ type: NSEvent.EventType, _ n: Double) -> NSEvent? {
+                    NSEvent.mouseEvent(with: type, location: NSPoint(x: args[0] + args[2] * n, y: args[1] + args[3] * n), modifierFlags: [],
+                                       timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: panel.windowNumber, context: nil,
+                                       eventNumber: 0, clickCount: 1, pressure: type == .leftMouseUp ? 0 : 1)
+                }
+                guard let down = press(.leftMouseDown, 0), let half = press(.leftMouseDragged, 0.5),
+                      let whole = press(.leftMouseDragged, 1), let up = press(.leftMouseUp, 1)
+                else { answer(["error": "float drag made no events"]); return }
+                controls.mouseEntered(with: down)
+                // The page has said how long the video is by then.
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) {
+                    controls.mouseDown(with: down)
+                    controls.mouseDragged(with: half)
+                    controls.mouseDragged(with: whole)
+                    let shown = state()["time"] ?? ""
+                    controls.mouseUp(with: up)
+                    answer(state().merging(["time": shown]) { $1 })
+                }
             default:
                 answer(state())
             }

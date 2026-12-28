@@ -75,6 +75,12 @@ final class Browser: NSObject, ObservableObject {
     /// TabDrag puts this one back to split with.
     private(set) var cameFrom: (id: Tab.ID?, at: TimeInterval)?
 
+    /// Picks that moved the rows themselves: a folded group shows the tab
+    /// in front alone, so going from it takes its row away, and going to
+    /// another opens the group. The column and the strip glide for those;
+    /// any other pick moves only the live ground (SideBar, TabBar).
+    private(set) var foldedPicks = 0
+
     @Published var activeID: Tab.ID? {
         didSet {
             // The tab just left is the tab just looked at. Whether a tab has
@@ -85,6 +91,12 @@ final class Browser: NSObject, ObservableObject {
                 DispatchQueue.main.async { held.forEach { $0.present() } }
             }
             guard oldValue != activeID else { return }
+            if prefs.usesTabGroups {
+                let folded = Set(tabGroups.filter(\.collapsed).map(\.id))
+                if !folded.isEmpty, tabs.contains(where: { tab in
+                    (tab.id == oldValue || tab.id == activeID) && tab.groupID.map(folded.contains) == true
+                }) { foldedPicks += 1 }
+            }
             leavePrivateWords()
             if let oldValue { tabs.first { $0.id == oldValue }?.built?.clearMessageCodeHint() }
             cameFrom = (oldValue, ProcessInfo.processInfo.systemUptime)
@@ -1306,8 +1318,18 @@ final class Browser: NSObject, ObservableObject {
 
     /// The list as it is drawn: none while what is typed leaves it no row,
     /// so it comes back as a letter is taken away rather than going for good.
+    /// None either while Escape has put it away (`accountsAway`).
     var suggestionShown: Suggesting? {
-        suggesting.flatMap { $0.choices.isEmpty ? nil : $0 }
+        suggesting.flatMap { $0.choices.isEmpty || $0.tab == accountsAway?.tab ? nil : $0 }
+    }
+    /// Escape put the list away: for this tab, while the caret stays in the
+    /// box it was in (`Tab.fieldVisit`). `suggesting` is kept, and goes on
+    /// following the box and taking late answers, only not drawn: a scroll or
+    /// Apple Passwords' answer doesn't bring it back, and ↓ does, as it now is.
+    @Published private(set) var accountsAway: AccountsAway?
+    struct AccountsAway: Equatable {
+        let tab: Tab.ID
+        let visit: String?
     }
     /// Set once you have picked, so the list doesn't come straight back for
     /// the box you are still in. Cleared when the caret leaves the boxes.
@@ -1560,6 +1582,11 @@ final class Browser: NSObject, ObservableObject {
             if field?.tab == tab.id { field = nil; appleAsk += 1 }
             if looked?.tab == tab.id { looked = nil }
             if pickedInto == tab.id { pickedInto = nil }
+            if accountsAway?.tab == tab.id {
+                // Out of sight already: gone now, not drawn for a last beat.
+                if suggesting?.tab == tab.id { suggesting = nil }
+                accountsAway = nil
+            }
             guard suggesting?.tab == tab.id else { return }
             lowering?.cancel()
             let work = DispatchWorkItem { [weak self] in
@@ -1572,6 +1599,12 @@ final class Browser: NSObject, ObservableObject {
         }
         lowering?.cancel()
         field = (tab.id, spot, passwords, name, code)
+        // Escape was for the box the caret was in; this is another, or the
+        // same one come back to. The half second starts again.
+        if let away = accountsAway, away.tab == tab.id, away.visit != tab.fieldVisit {
+            if suggesting?.tab == tab.id { suggesting?.shown = Date() }
+            accountsAway = nil
+        }
         // Picking the current password must not suppress a different
         // action when the caret moves to the new-password field.
         if case .generate = fill, pickedInto == tab.id { pickedInto = nil }
@@ -2182,20 +2215,30 @@ final class Browser: NSObject, ObservableObject {
         Passkeys.shared.sign(in: web, with: passkey.id)
     }
 
+    /// Escape: the list goes, and stays away while the caret stays in the
+    /// box, a lookup still underway included.
     func dropChoice() {
-        appleAsk += 1 // A lookup still underway must not reopen a dismissed list.
-        suggesting = nil
+        guard let id = suggesting?.tab ?? field?.tab else { return }
+        if suggesting?.lit != nil { suggesting?.lit = nil }
+        accountsAway = AccountsAway(tab: id, visit: tabs.first { $0.id == id }?.fieldVisit)
     }
 
     /// ↓ or ↑ while the list hangs from the box the caret is in: the row lit
     /// moves, as in Safari. ↓ from the box lights the first; ↑ from the first
-    /// goes back to the box, nothing lit; ↓ on the last stays there. False
-    /// when the key isn't the list's: no list, or ↑ with nothing lit, which
-    /// stays the page's.
+    /// goes back to the box, nothing lit; ↓ on the last stays there. Put
+    /// away with Escape, ↓ brings the list back, nothing lit. False when the
+    /// key isn't the list's: no list, or ↑ with nothing lit, which stays the
+    /// page's.
     func moveChoice(by step: Int) -> Bool {
         guard var list = suggesting, list.tab == activeID else { return false }
         let count = list.choices.count
         guard count > 0 else { return false }
+        if accountsAway?.tab == list.tab {
+            guard step > 0 else { return false }
+            suggesting?.shown = Date()
+            accountsAway = nil
+            return true
+        }
         switch (list.lit, step > 0) {
         case (nil, true): list.lit = 0
         case (nil, false): return false
@@ -2210,7 +2253,7 @@ final class Browser: NSObject, ObservableObject {
     /// your card's rows into the box alone, as a shift-click does. False with
     /// nothing lit: Return is the page's, and sends its form.
     func takeLitChoice(alone: Bool = false) -> Bool {
-        guard var list = suggesting, list.tab == activeID, let at = list.lit, list.choices.indices.contains(at) else { return false }
+        guard var list = suggesting, list.tab == activeID, accountsAway?.tab != list.tab, let at = list.lit, list.choices.indices.contains(at) else { return false }
         // Come to with the arrows: chosen, not a click already on its way
         // when the list came up, which the half second is there to refuse.
         list.shown = .distantPast
@@ -3878,6 +3921,9 @@ final class Browser: NSObject, ObservableObject {
 
     /// The names extensions asked their downloads to be saved under.
     var namedDownloads: [URL: String] = [:]
+    /// Files a page made itself, on their way through Search's own temporary
+    /// folder (see Browser.staging).
+    var stagedDownloads: [ObjectIdentifier: URL] = [:]
     /// The page each view last loaded again after WebKit handed it an empty
     /// answer (see decidePolicyFor response), so it is asked for only once.
     private var emptyAnswerRetried: [ObjectIdentifier: URL] = [:]
@@ -3988,6 +4034,10 @@ final class Browser: NSObject, ObservableObject {
     /// The alert(), confirm() or prompt() up over the window, by the tab
     /// that asked it: it goes with its tab (see Dialogs.swift).
     var askedOver: [Tab.ID: NSAlert] = [:]
+    /// The last page that asked over the window, when it was answered, how
+    /// many it asked in a row, each the moment the one before was answered,
+    /// and whether you told it to stop (Dialogs.swift, showAsked).
+    var askedLast: (page: ObjectIdentifier, at: Date, inARow: Int, stopped: Bool)?
     /// Questions asked by a page of the pair on screen, each drawn over its
     /// own page, oldest first (see Dialogs.swift).
     @Published var paneQuestions: [PaneQuestion] = []
@@ -4568,6 +4618,13 @@ final class Browser: NSObject, ObservableObject {
             tab.web.evaluateInSearch(Isolate.skip(seconds), in: self.floatingFrame)
             Store.interacted(with: tab.web)
         }
+        floater.onSeek = { [weak self] seconds in
+            guard let self, let id = self.floating,
+                  let tab = (self.tabs + self.parkedTabs).first(where: { $0.id == id })
+            else { return }
+            tab.web.evaluateInSearch(Isolate.seek(to: seconds), in: self.floatingFrame)
+            Store.interacted(with: tab.web)
+        }
         floater.onSkipAd = { [weak self] in
             guard YouTubePiPSkip.enabled, let self, self.floatingFrame == nil, let id = self.floating,
                   let tab = (self.tabs + self.parkedTabs).first(where: { $0.id == id }),
@@ -4589,11 +4646,11 @@ final class Browser: NSObject, ObservableObject {
                 ? YouTubeAds.hostsThisRun : []
             page.evaluateInSearch(Isolate.controls(skipAdHosts: hosts), in: self.floatingFrame) { found in
                 MainActor.assumeIsolated {
-                    guard let state = found as? [Any], state.count == 3,
+                    guard let state = found as? [Any], state.count == 4,
                           let through = state[0] as? Double,
                           let playing = state[1] as? Bool
                     else { return }
-                    answer(through, playing, state[2] as? Bool == true)
+                    answer(through, playing, state[2] as? Bool == true, state[3] as? Double ?? 0)
                 }
             }
         }
@@ -7045,6 +7102,7 @@ final class Browser: NSObject, ObservableObject {
         if unfoldGroup, prefs.usesTabGroups, let id = tab.groupID,
            let index = tabGroups.firstIndex(where: { $0.id == id }), tabGroups[index].collapsed {
             tabGroups[index].collapsed = false
+            foldedPicks += 1
             writeSession(now: true)
         }
         // A peek is over the tab it was opened from; another tab puts it
@@ -9553,23 +9611,14 @@ final class Browser: NSObject, ObservableObject {
     /// front first. Nothing ties that tab to the bookmark. ⌘ opens another.
     func openSideBookmark(_ url: URL, behind: Bool? = nil) {
         let behind = behind ?? NSApp.currentEvent?.modifierFlags.contains(.command) ?? false
-        let candidates = [active].compactMap { $0 } + tabs
-        if prefs.sideBookmarksReuse, !behind, let tab = candidates.first(where: {
-            !$0.shy && !$0.bench && !hides($0) && shows(url, in: $0)
-        }) {
+        if prefs.sideBookmarksReuse, !behind, let tab = openTab(for: url) {
             editing = false
             typed = ""
+            tab.goToSection(of: url)
             select(entry(tab), taking: true)
         } else {
             openBookmark(url)
         }
-    }
-
-    /// Whether `tab` is on `url`, or asked for it and was redirected. `built`,
-    /// not `web`, so looking never wakes a sleeping tab.
-    private func shows(_ url: URL, in tab: Tab) -> Bool {
-        Browser.samePage(url, tab.address)
-            || Browser.samePage(url, tab.built?.backForwardList.currentItem?.initialURL)
     }
 
     /// The pin of this space kept for `url`, or on it.
@@ -13044,20 +13093,29 @@ extension Browser: WKNavigationDelegate, WKUIDelegate {
                 }
             }
         }
-        // An answer with nothing in it, no address and no type: WebKit hands
-        // one over when a page that came past the site's service worker is
-        // moved to a new process as it arrives. youtube.com does it on
-        // macOS 27.0.1 when its worker has gone to sleep. Nothing WebKit can
-        // show, so it was kept as a file, and the page landed in Downloads
-        // as www.youtube.com.html instead of in the tab. Asked for again, the
-        // page comes through; only once, so one that keeps answering like
-        // this is stopped rather than loaded for ever.
-        if response.isForMainFrame, response.response.url == nil {
+        // An answer with nothing in it and no type, which nobody asked to
+        // keep, is no file (EmptyAnswer). The tab's own page is asked for
+        // again, which brings it when WebKit was the one that lost it; only
+        // once, so one that keeps answering like this is stopped, and says
+        // so, rather than loaded for ever.
+        switch EmptyAnswer.verdict(response.response, mainFrame: response.isForMainFrame, showable: response.canShowMIMEType) {
+        case .keep:
+            break
+        case .ignore:
+            decisionHandler(.cancel)
+            return
+        case .askAgain:
             decisionHandler(.cancel)
             let id = ObjectIdentifier(webView)
-            if let url = webView.url, emptyAnswerRetried[id] != url {
+            guard let url = response.response.url ?? webView.url else { return }
+            let tab = tab(for: webView) ?? littleTab(for: webView) ?? peekPage(of: webView)
+            // What a form sent is never sent again, nor asked for without it.
+            if emptyAnswerRetried[id] != url, tab?.dnsRetry.askedByForm(url) != true {
                 emptyAnswerRetried[id] = url
                 webView.load(URLRequest(url: url))
+            } else {
+                tab?.failed(at: url)
+                tab?.failure = EmptyAnswer.nothing
             }
             return
         }
@@ -13292,6 +13350,9 @@ extension Browser: WKNavigationDelegate, WKUIDelegate {
     func relinquish(_ download: WKDownload) {
         downloading.removeAll { $0 === download }
         unlisted.remove(ObjectIdentifier(download))
+        if let staged = stagedDownloads.removeValue(forKey: ObjectIdentifier(download)) {
+            try? FileManager.default.removeItem(at: staged.deletingLastPathComponent())
+        }
     }
 
     private func finderCancelled(_ download: WKDownload) {
@@ -13724,6 +13785,8 @@ extension Browser: WKNavigationDelegate, WKUIDelegate {
         // (Not at the start of a load: WebKit opens the connection before
         // that, and its certificate question would be taken down under you.)
         if let tab = certificateTab(for: webView) { dropCertificateAsks(for: tab.id) }
+        // One came: the next empty answer is worth asking again for too.
+        emptyAnswerRetried[ObjectIdentifier(webView)] = nil
         // A page arrived: the typed guess is spent (HTTPSGuess).
         anyTab(for: webView)?.httpsGuess = nil
         if websitePopup { cancelCapture() }
@@ -13835,6 +13898,9 @@ extension Browser: WKNavigationDelegate, WKUIDelegate {
     @objc(_webView:navigationDidFinishDocumentLoad:)
     func webView(_ webView: WKWebView, navigationDidFinishDocumentLoad navigation: WKNavigation?) {
         (webView as? PageView)?.documentIn = true
+        // Its icon now, if it names one, rather than once its last picture
+        // is in: asked again then (didFinish), for a page that didn't.
+        if let tab = anyTab(for: webView) { Favicons.shared.fetch(for: tab, early: true) }
     }
 
     func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
@@ -13924,10 +13990,12 @@ extension Browser: WKNavigationDelegate, WKUIDelegate {
         if provisional { tab?.failed(at: nsError.userInfo[NSURLErrorFailingURLErrorKey] as? URL) }
         // A site that couldn't be found may be there a moment later: tried
         // again by itself, as Chrome does, and said honestly (DNSRetry).
-        if let tab, DNSRetryPolicy.isLookupFailure(code),
+        // So is one cut off before it came, or that found no network.
+        if let tab, nsError.domain == NSURLErrorDomain, let reason = DNSRetryPolicy.reason(code),
+           provisional || reason == .lookup,
            let failing = (nsError.userInfo[NSURLErrorFailingURLErrorKey] as? URL) ?? tab.failedAt {
             let history = history(of: tab)
-            tab.failure = tab.dnsRetry.failed(failing) { host in
+            tab.failure = tab.dnsRetry.failed(failing, reason) { host in
                 (history.visits(to: [host])[host] ?? 0) > 0
             }
             return
@@ -13968,7 +14036,7 @@ extension Browser: WKNavigationDelegate, WKUIDelegate {
     private func failForTest(_ webView: WKWebView, _ url: URL) {
         DispatchQueue.main.async { [weak self, weak webView] in
             guard let self, let webView else { return }
-            let error = NSError(domain: NSURLErrorDomain, code: NSURLErrorCannotFindHost,
+            let error = NSError(domain: NSURLErrorDomain, code: DNSRetry.testCode,
                                 userInfo: [NSURLErrorFailingURLErrorKey: url])
             self.fail(webView, error, provisional: true)
         }
@@ -13978,8 +14046,10 @@ extension Browser: WKNavigationDelegate, WKUIDelegate {
         switch code {
         case NSURLErrorCannotFindHost, NSURLErrorDNSLookupFailed:
             return DNSRetryPolicy.gaveUp
-        case NSURLErrorNotConnectedToInternet, NSURLErrorNetworkConnectionLost:
-            return "No connection."
+        case NSURLErrorNotConnectedToInternet:
+            return DNSRetryPolicy.offline
+        case NSURLErrorNetworkConnectionLost:
+            return DNSRetryPolicy.lost
         case NSURLErrorTimedOut:
             return "The site took too long to answer."
         case NSURLErrorCannotConnectToHost:
@@ -14142,8 +14212,46 @@ extension Browser: WKDownloadDelegate {
         if chosen == nil { fetches.entry(for: download)?.retryName = prefs.asksWhereToSave || askedInstead ? file.lastPathComponent : name }
         if chosen == nil { fetches.entry(for: download)?.inDefaultFolder = !prefs.asksWhereToSave && !askedInstead }
         if chosen == nil, prefs.asksWhereToSave || askedInstead { fetches.entry(for: download)?.heldForAnswer = true }
-        completionHandler(file)
+        let staged = listed ? Browser.staging(download.originalRequest?.url ?? response.url, for: file) : nil
+        if let staged { stagedDownloads[ObjectIdentifier(download)] = staged }
+        completionHandler(staged ?? file)
         announce("Downloading \(file.lastPathComponent)", symbol: "arrow.down.circle.fill")
+    }
+
+    /// Where WebKit puts a file the page made itself (a blob: address), before
+    /// Search moves it to `file`. macOS can keep WebKit's process out of a
+    /// folder Search may write to (idea 1324). A file from a server is then
+    /// asked for again, elsewhere; the page's is often gone by then, let go
+    /// the moment it was clicked, and WebKit says "cancelled", not that the
+    /// folder refused. So its bytes land first where nothing refuses them.
+    /// Only where the move is a rename: a folder on another disk gets the
+    /// file straight from WebKit, as before.
+    nonisolated static func staging(_ source: URL?, for file: URL) -> URL? {
+        guard source?.scheme?.lowercased() == "blob" else { return nil }
+        let files = FileManager.default
+        let folder = files.temporaryDirectory.appendingPathComponent("Search-page-file-\(UUID().uuidString)", isDirectory: true)
+        func volume(_ url: URL) -> NSObject? {
+            (try? url.resourceValues(forKeys: [.volumeIdentifierKey]))?.volumeIdentifier as? NSObject
+        }
+        guard let here = volume(files.temporaryDirectory), here == volume(file.deletingLastPathComponent()),
+              (try? files.createDirectory(at: folder, withIntermediateDirectories: false,
+                                          attributes: [.posixPermissions: 0o700])) != nil
+        else { return nil }
+        return folder.appendingPathComponent("file")
+    }
+
+    /// A page's own file, all of it here, moved to where it was going; asked
+    /// where, once, if that folder refuses Search too. Nil when it has
+    /// nowhere to go.
+    private func land(_ staged: URL, at file: URL, entry: FetchEntry?) -> URL? {
+        let folder = file.deletingLastPathComponent()
+        // Another of the same name may have landed meanwhile.
+        let target = Browser.free(file.lastPathComponent, in: folder)
+        if (try? FileManager.default.moveItem(at: staged, to: target)) != nil { return target }
+        guard let picked = askWhere(file.lastPathComponent),
+              (try? FileManager.default.moveItem(at: staged, to: picked)) != nil else { return nil }
+        if entry?.inDefaultFolder == true { keepDownloadsFolder(picked.deletingLastPathComponent(), for: folder) }
+        return picked
     }
 
     // The name an extension's downloads.download asked for is kept
@@ -14165,7 +14273,15 @@ extension Browser: WKDownloadDelegate {
     func downloadDidFinish(_ download: WKDownload) {
         let entry = fetches.entry(for: download)
         let source = download.originalRequest?.url ?? entry?.request?.url
-        let file = download.progress.fileURL ?? entry?.destination
+        var file = download.progress.fileURL ?? entry?.destination
+        if let staged = stagedDownloads[ObjectIdentifier(download)], let going = entry?.destination {
+            guard let landed = land(staged, at: going, entry: entry) else {
+                entry?.askedAfterRefusal = true
+                self.download(download, didFailWithError: URLError(.cannotCreateFile), resumeData: nil)
+                return
+            }
+            file = landed
+        }
         let listed = !unlisted.contains(ObjectIdentifier(download))
         let ended = fetches.finish(download, file: file)
         (ended?.owner ?? self).relinquish(download)
@@ -14328,7 +14444,20 @@ extension Browser: WKDownloadDelegate {
 
     private static func fileName(_ name: String) -> String {
         let last = (name as NSString).lastPathComponent
-        return ["", ".", "..", "/"].contains(last) ? "download" : last
+        return ["", ".", "..", "/"].contains(last) ? "download" : shortened(last)
+    }
+
+    /// A name macOS can write: 255 UTF-16 units at most, fewer here for the
+    /// " 2" a second one takes. Cut before its extension; longer, WebKit
+    /// failed the download at once.
+    nonisolated static func shortened(_ name: String) -> String {
+        let limit = 240
+        guard name.utf16.count > limit else { return name }
+        let ext = (name as NSString).pathExtension
+        let tail = ext.isEmpty || ext.utf16.count > 20 ? "" : "." + ext
+        var stem = tail.isEmpty ? name : (name as NSString).deletingPathExtension
+        while stem.utf16.count + tail.utf16.count > limit { stem.removeLast() }
+        return stem + tail
     }
 
     /// A file written here from a page (the PDF bar's download, Save Page
