@@ -92,6 +92,28 @@ final class SettingsIndexTests: XCTestCase {
         }
     }
 
+    func testHorizontalPinFoldersIsASettingLineForTopTabs() throws {
+        let row = try XCTUnwrap(SettingsIndex.item("pins.folders"))
+        let line = try XCTUnwrap(SettingsIndex.item("tabs.horizontalPinFolders"))
+        XCTAssertEqual(line.within, row.id)
+        XCTAssertFalse(row.findOnly)
+        XCTAssertFalse(line.findOnly)
+        XCTAssertTrue(SettingsIndex.advanced(of: .spaces).contains { $0.id == row.id })
+        XCTAssertFalse(SettingsIndex.drawn.contains { $0.id == line.id })
+        XCTAssertTrue(SettingsIndex.find("horizontal tab bar").contains { $0.id == line.id })
+
+        let prefs = Shared.prefs
+        let sidebar = prefs.sidebar
+        defer { prefs.sidebar = sidebar }
+        prefs.sidebar = false
+        XCTAssertTrue(SettingsIndex.applies(row, prefs))
+        XCTAssertTrue(SettingsIndex.applies(line, prefs))
+        XCTAssertEqual(SettingsIndex.drawnOnce([row, line], prefs).map(\.id), [row.id])
+        prefs.sidebar = true
+        XCTAssertTrue(SettingsIndex.applies(row, prefs), "Sidebar keeps the existing peek controls")
+        XCTAssertFalse(SettingsIndex.applies(line, prefs))
+    }
+
     func testGroupColourBelowTheLastTabIsOptIn() {
         let key = "tabs.groupColourBelow"
         for query in ["group colour", "group color", "bottom inset"] {
@@ -797,6 +819,17 @@ final class SettingsIndexTests: XCTestCase {
         // Every row of lines has some.
         for row in SettingsIndex.drawn where row.keys.isEmpty && row.kind == .wide && row.advanced {
             XCTAssertFalse(SettingsIndex.lines(of: row.id).isEmpty, row.id)
+        }
+    }
+
+    /// A line that only counts with a switch on sits right under that
+    /// switch, not in a row further down or under Advanced (#2938).
+    func testLinesSitUnderTheSwitchTheyNeed() {
+        for (line, row) in ["newtab.arc": "newtab.floating", "pins.slash": "pins.list", "pins.listedTiles": "pins.list",
+                            "window.glass.style": "window.glass", "window.glass.clear": "window.glass",
+                            "window.glass.grain": "window.glass"] {
+            XCTAssertEqual(SettingsIndex.item(line)?.within, row, line)
+            XCTAssertEqual(SettingsIndex.item(row)?.advanced, false, row)
         }
     }
 

@@ -1197,6 +1197,7 @@ struct SettingsPanel: View {
                 get: { prefs.bookmarksInSidebar },
                 set: { on in withAnimation(Motion.glide) { prefs.bookmarksInSidebar = on } }
             ))
+        case "sidebar.icons.bookmarks": Switch(on: $prefs.iconBookmarks)
         case "bookmarks.side.reuse": Switch(on: $prefs.sideBookmarksReuse)
         case "motion.instant": Switch(on: $prefs.instantMotion)
         case "motion.downloads": Switch(on: $prefs.animatesDownloads)
@@ -1348,6 +1349,7 @@ struct SettingsPanel: View {
             .labelsHidden()
             .pickerStyle(.menu)
             .fixedSize()
+        case Preferences.smoothSpeedKey: Switch(on: $prefs.smoothSpeed)
         case "fullscreen.escapeTwice": Switch(on: $prefs.escapeTwice)
         case "fullscreen.keepsWindow": Switch(on: $prefs.keepsWindow)
         case InWindowFullScreen.key:
@@ -1405,6 +1407,7 @@ struct SettingsPanel: View {
         case "spaces.plus": Switch(on: $prefs.spacePlus)
         case "spaces.buttons.everyProfile": Switch(on: $prefs.spaceButtonsEveryProfile)
         case "spaces.heading": Switch(on: $prefs.spaceHeading)
+        case "spaces.collapse": Switch(on: $prefs.collapseSpacePins)
         case "spaces.wrap": Switch(on: $prefs.wrapSpaces)
         case "spaces.spread": Switch(on: $prefs.spreadDoor)
         case "spaces.spreadPages": Switch(on: $prefs.spreadPages)
@@ -1432,6 +1435,7 @@ struct SettingsPanel: View {
             }
             .sheet(isPresented: $choosingCalendars) { MeetingCalendarsSheet(prefs: prefs) }
         case "pins.listedTiles": Switch(on: $prefs.listedPinsTiles)
+        case "tabs.horizontalPinFolders": Switch(on: $prefs.horizontalPinFolders)
         case "pins.folderPeek": Switch(on: $prefs.pinFolderPeek)
         case "tabs.preview": Switch(on: $prefs.tabPreviews)
         case "pins.folderKeepsOpen": Switch(on: $prefs.folderKeepsOpen)
