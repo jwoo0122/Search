@@ -581,23 +581,37 @@ enum AppleMessages {
         return status
     }
 
+    /// What the helper's answer to a save says.
+    enum SaveAnswer: Equatable {
+        case saved
+        /// It proves nothing either way.
+        case unclear
+        /// It carries no list at all. Apple's helper (read on macOS 26.7)
+        /// ends every add or change like this, with status 0 under the
+        /// command for names, whether its own question was answered Save or
+        /// Not Now: the list has to be asked for again to know (#2898).
+        case silent
+    }
+
     static func confirmsSave(_ reply: [String: Any], user: String, host: String, updating: Bool,
-                             client: SRPClient, key: SymmetricKey) throws -> Bool {
+                             client: SRPClient, key: SymmetricKey) throws -> SaveAnswer {
         guard reply["payload"] != nil else {
             if let status = try? saveStatus(reply), status != 0 { throw ApplePasswordsError.status(status) }
-            return false
+            return .unclear
         }
         let answer = try readSealed(reply, client, key: key)
         if reply["cmd"] as? Int == AppleCommand.loginNames.rawValue {
+            let listed = answer["Entries"] != nil || answer.keys.contains { $0.hasPrefix("Entry_") }
+            if !listed, (try? saveStatus(answer)) == 0 { return .silent }
             // An unchanged list proves nothing about an existing password.
-            guard !updating else { return false }
+            guard !updating else { return .unclear }
             return try readSaveLogins(answer).contains {
                 $0.user == user && ApplePasswords.belongs($0.sites, to: host, wide: false)
-            }
+            } ? .saved : .unclear
         }
         let status = try saveStatus(answer)
         guard status == 0 else { throw ApplePasswordsError.status(status) }
-        return true
+        return .saved
     }
 
     /// The helper's numbers, once it has put its code on screen.
@@ -637,7 +651,14 @@ enum AppleMessages {
         guard (smsg["TID"] as? String).flatMap(client.deserialize) == client.deserialize(client.tid) else {
             throw ApplePasswordsError.malformed("another session's answer")
         }
-        let plain = try SecretChannel.open(sdata, key: key)
+        let plain: Data
+        do {
+            plain = try SecretChannel.open(sdata, key: key)
+        } catch let error as ApplePasswordsError {
+            throw error
+        } catch {
+            throw ApplePasswordsError.malformed("an answer this pairing's key doesn't open")
+        }
         guard let answer = (try? JSONSerialization.jsonObject(with: plain)) as? [String: Any] else {
             throw ApplePasswordsError.malformed("unreadable answer")
         }

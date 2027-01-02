@@ -175,10 +175,10 @@ enum PinCorner: String, CaseIterable, Identifiable {
 }
 
 /// Where Downloads opens: a tab of its own, as it always has; the side
-/// panel's card floating by the downloads button; or the side panel,
-/// beside the page.
+/// panel's card floating by the downloads button; the side panel, beside
+/// the page; or a page of the column (ColumnPage).
 enum DownloadsOpening: String, CaseIterable, Identifiable {
-    case tab, popover, panel
+    case tab, popover, panel, column
 
     var id: String { rawValue }
 
@@ -187,6 +187,40 @@ enum DownloadsOpening: String, CaseIterable, Identifiable {
         case .tab: return "In a tab"
         case .popover: return "Floating by the button"
         case .panel: return "In the side panel"
+        case .column: return "In the column"
+        }
+    }
+}
+
+/// Which open pins stay listed under a folded pin folder: none but the page
+/// in front, every one, or in each folded folder the one used last.
+enum FolderKeeps: String, CaseIterable, Identifiable {
+    case none, all, last
+
+    var id: String { rawValue }
+
+    var title: String {
+        switch self {
+        case .none: return "Off"
+        case .all: return "All of them"
+        case .last: return "Only the last used"
+        }
+    }
+}
+
+/// Where Bookmarks opens from its button: the list hanging under it, as it
+/// always has; the Bookmarks tab; or a page of the column
+/// (ColumnPage). The menu's Manage Bookmarks… is always the tab.
+enum BookmarksOpening: String, CaseIterable, Identifiable {
+    case button, tab, column
+
+    var id: String { rawValue }
+
+    var title: String {
+        switch self {
+        case .button: return "Under the button"
+        case .tab: return "In a tab"
+        case .column: return "In the column"
         }
     }
 }
@@ -1843,6 +1877,11 @@ final class Preferences: ObservableObject {
     @Published var sendsLinksToSpaces: Bool {
         didSet { store.set(sendsLinksToSpaces, forKey: SpaceRoutes.key) }
     }
+    /// Bookmarks follow those rules too (Browser.sendBookmark). Off unless
+    /// asked for: a bookmark opened in the space you are in, as it did.
+    @Published var sendsBookmarksToSpaces: Bool {
+        didSet { store.set(sendsBookmarksToSpaces, forKey: SpaceRoutes.bookmarksKey) }
+    }
     /// Every space as a button of its own beside the bookmarks, centred at
     /// the column's foot, in place of the one dot and its menu (see
     /// SpaceButtons). Off unless asked for, and only with spaces on.
@@ -1969,14 +2008,19 @@ final class Preferences: ObservableObject {
     @Published var sideBookmarksReuse: Bool {
         didSet { store.set(sideBookmarksReuse, forKey: "bookmarks.side.reuse") }
     }
+    /// Where the bookmark button opens Bookmarks. Under it unless asked.
+    @Published var bookmarksOpening: BookmarksOpening {
+        didSet { store.set(bookmarksOpening.rawValue, forKey: "bookmarks.open") }
+    }
     /// The bookmarks bar above the page only while the tab on screen is a
     /// new one, as Chrome's and Edge's "Only on new tab" (idea 1082). Off
     /// unless asked for.
     @Published var bookmarksNewTabOnly: Bool {
         didSet { store.set(bookmarksNewTabOnly, forKey: "bookmarks.newTabOnly") }
     }
-    /// Bookmark This Tab in a tab's right-click menu, and Bookmark This Page
-    /// in the page's, beside ⇧⌘B. Off unless asked for.
+    /// Bookmark This Tab in a tab's right-click menu (Bookmark 3 Tabs… for
+    /// several picked), and Bookmark This Page in the page's, beside ⇧⌘B.
+    /// Off unless asked for.
     @Published var bookmarksFromMenu: Bool {
         didSet { store.set(bookmarksFromMenu, forKey: "bookmarks.fromMenu") }
     }
@@ -2242,6 +2286,20 @@ final class Preferences: ObservableObject {
     @Published var folderKeepsOpen: Bool {
         didSet { store.set(folderKeepsOpen, forKey: "pins.folderKeepsOpen") }
     }
+    /// With that on, only the pin used last in each folded folder stays, as
+    /// Arc leaves it, rather than every open one (reported by email).
+    @Published var folderKeepsLast: Bool {
+        didSet { store.set(folderKeepsLast, forKey: "pins.folderKeepsLast") }
+    }
+    /// The two as the one choice Settings offers.
+    var folderKeeps: FolderKeeps {
+        get { !folderKeepsOpen ? .none : folderKeepsLast ? .last : .all }
+        set {
+            // Off leaves which pins as it was, for when it is back on.
+            if newValue != .none { folderKeepsLast = newValue == .last }
+            folderKeepsOpen = newValue != .none
+        }
+    }
     /// The card pins show on hover (pinPreviews) on every tab too: a row in
     /// the column, a tile in the column of icons, a page in a peek list.
     /// Off unless turned on: a card under the pointer on every tab is a
@@ -2479,6 +2537,11 @@ final class Preferences: ObservableObject {
     /// bookmarks first is how the list has always been.
     @Published var bookmarksAfterHistory: Bool {
         didSet { store.set(bookmarksAfterHistory, forKey: "field.bookmarksAfter") }
+    }
+    /// ⌘ held alone over Search Tabs or the new tab field numbers its rows,
+    /// and ⌘1–⌘9 take them in place of switching tabs. Off unless asked for.
+    @Published var rowKeys: Bool {
+        didSet { store.set(rowKeys, forKey: "field.rowKeys") }
     }
     /// The floating field finds your open tabs and pins as you type, above
     /// the places a new tab would go, and Return goes to the open one, as
@@ -2780,6 +2843,7 @@ final class Preferences: ObservableObject {
         pinFolderPeek = store.bool(forKey: "pins.folderPeek")
         horizontalPinFolders = store.bool(forKey: "tabs.horizontalPinFolders")
         folderKeepsOpen = store.bool(forKey: "pins.folderKeepsOpen")
+        folderKeepsLast = store.bool(forKey: "pins.folderKeepsLast")
         tabPreviews = store.bool(forKey: "tabs.preview")
         pinCommandOpensTab = store.bool(forKey: "pins.commandNewTab")
         pinLinksOpenTabs = store.bool(forKey: "pins.linksNewTab")
@@ -2869,6 +2933,7 @@ final class Preferences: ObservableObject {
         linksFindTabs = store.bool(forKey: "links.little.tabs")
         webmail = store.string(forKey: "mail.webmail").flatMap(Webmail.init(rawValue:)) ?? .none
         sendsLinksToSpaces = store.bool(forKey: SpaceRoutes.key)
+        sendsBookmarksToSpaces = store.bool(forKey: SpaceRoutes.bookmarksKey)
         spaceButtons = store.bool(forKey: Preferences.spaceButtonsKey)
         spaceDots = store.bool(forKey: Preferences.spaceDotsKey)
         spacePlus = store.object(forKey: Preferences.spacePlusKey) as? Bool ?? true
@@ -2886,6 +2951,7 @@ final class Preferences: ObservableObject {
         bookmarksBar = store.bool(forKey: "bookmarks.bar")
         bookmarksInSidebar = store.bool(forKey: "bookmarks.side")
         sideBookmarksReuse = store.bool(forKey: "bookmarks.side.reuse")
+        bookmarksOpening = store.string(forKey: "bookmarks.open").flatMap(BookmarksOpening.init(rawValue:)) ?? .button
         bookmarksIconsOnly = store.bool(forKey: "bookmarks.iconsOnly")
         bookmarksNewTabOnly = store.bool(forKey: "bookmarks.newTabOnly")
         bookmarksFromMenu = store.bool(forKey: "bookmarks.fromMenu")
@@ -2896,6 +2962,7 @@ final class Preferences: ObservableObject {
         showsDownloadSpeed = store.bool(forKey: "downloads.speed")
         tabNumberStays = store.bool(forKey: "tabs.numberStays")
         bookmarksAfterHistory = store.bool(forKey: "field.bookmarksAfter")
+        rowKeys = store.bool(forKey: "field.rowKeys")
         downloadsOpening = store.string(forKey: "downloads.open").flatMap(DownloadsOpening.init(rawValue:)) ?? .tab
         let links = store.object(forKey: "links.show") as? Bool ?? true
         showsLinks = links
@@ -3113,6 +3180,7 @@ final class Preferences: ObservableObject {
         take(\.bookmarksIconsOnly, store.bool(forKey: "bookmarks.iconsOnly"))
         take(\.bookmarksNewTabOnly, store.bool(forKey: "bookmarks.newTabOnly"))
         take(\.folderKeepsOpen, store.bool(forKey: "pins.folderKeepsOpen"))
+        take(\.folderKeepsLast, store.bool(forKey: "pins.folderKeepsLast"))
         take(\.alwaysShowsDownloads, store.bool(forKey: "downloads.button"))
     }
 

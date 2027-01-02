@@ -1199,6 +1199,7 @@ struct SettingsPanel: View {
             ))
         case "sidebar.icons.bookmarks": Switch(on: $prefs.iconBookmarks)
         case "bookmarks.side.reuse": Switch(on: $prefs.sideBookmarksReuse)
+        case "bookmarks.open": BookmarksOpeningPicker(prefs: prefs)
         case "motion.instant": Switch(on: $prefs.instantMotion)
         case "motion.downloads": Switch(on: $prefs.animatesDownloads)
         case "motion.snappySpaces": Switch(on: $prefs.snappySpaces)
@@ -1402,6 +1403,7 @@ struct SettingsPanel: View {
         case "profiles.extensions": Switch(on: $prefs.profileExtensions)
         case "profiles.oneWindow": Switch(on: $prefs.profilesInOneWindow)
         case "spaces.links": Switch(on: $prefs.sendsLinksToSpaces)
+        case "spaces.links.bookmarks": Switch(on: $prefs.sendsBookmarksToSpaces)
         case "spaces.buttons": Switch(on: $prefs.spaceButtons)
         case "spaces.dots": Switch(on: $prefs.spaceDots)
         case "spaces.plus": Switch(on: $prefs.spacePlus)
@@ -1438,7 +1440,7 @@ struct SettingsPanel: View {
         case "tabs.horizontalPinFolders": Switch(on: $prefs.horizontalPinFolders)
         case "pins.folderPeek": Switch(on: $prefs.pinFolderPeek)
         case "tabs.preview": Switch(on: $prefs.tabPreviews)
-        case "pins.folderKeepsOpen": Switch(on: $prefs.folderKeepsOpen)
+        case "pins.folderKeepsOpen": FolderKeepsPicker(prefs: prefs)
         case "pins.slash": Switch(on: $prefs.pinSlash)
         case "pins.commandNewTab": Switch(on: $prefs.pinCommandOpensTab)
         case "pins.linksNewTab": Switch(on: $prefs.pinLinksOpenTabs)
@@ -1448,6 +1450,7 @@ struct SettingsPanel: View {
         case "newtab.high": Switch(on: $prefs.newTabFieldHigh)
         case "newtab.arc": Switch(on: $prefs.arcTabPopup)
         case "field.bookmarksAfter": Switch(on: $prefs.bookmarksAfterHistory)
+        case "field.rowKeys": Switch(on: $prefs.rowKeys)
         case "news.note": Switch(on: $prefs.updateNote)
         case "start.fresh":
             Picker("", selection: $prefs.startupMode) {
@@ -2791,5 +2794,36 @@ private struct MeetingCalendarsSheet: View {
                 prefs.skippedMeetingCalendars = skipped
             }
         )
+    }
+}
+
+/// Settings › Spaces & Pins › Open pins stay under a folded folder. A view
+/// of its own, as the one below is.
+private struct FolderKeepsPicker: View {
+    @ObservedObject var prefs: Preferences
+
+    var body: some View {
+        Picker("Open pins stay under a folded folder", selection: $prefs.folderKeeps) {
+            ForEach(FolderKeeps.allCases) { Text($0.title).tag($0) }
+        }
+        .labelsHidden()
+        .pickerStyle(.menu)
+        .fixedSize()
+    }
+}
+
+/// Settings › Appearance › Tabs › Bookmarks › Open Bookmarks, as Open
+/// Downloads' menu is. A view of its own: one more Picker among the switches'
+/// cases was more than the compiler would work out.
+private struct BookmarksOpeningPicker: View {
+    @ObservedObject var prefs: Preferences
+
+    var body: some View {
+        Picker("Open Bookmarks", selection: $prefs.bookmarksOpening) {
+            ForEach(BookmarksOpening.allCases) { Text($0.title).tag($0) }
+        }
+        .labelsHidden()
+        .pickerStyle(.menu)
+        .fixedSize()
     }
 }

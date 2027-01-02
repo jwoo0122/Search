@@ -1391,9 +1391,9 @@ struct BookmarkDoor: View {
     var body: some View {
         Group {
             if let tab = browser.active {
-                Kept(browser: browser, bookmarks: browser.bookmarks, tab: tab)
+                Kept(browser: browser, bookmarks: browser.bookmarks, tab: tab, on: browser.columnPage == .bookmarks)
             } else {
-                BookmarkDoor.door(browser, kept: false)
+                BookmarkDoor.door(browser, kept: false, on: browser.columnPage == .bookmarks)
             }
         }
         .popover(isPresented: $browser.bookmarksOpen, hangingFrom: arrowEdge) {
@@ -1405,8 +1405,10 @@ struct BookmarkDoor: View {
         }
     }
 
-    fileprivate static func door(_ browser: Browser, kept: Bool) -> some View {
+    /// `on`: its page on screen in the column (ColumnPage).
+    fileprivate static func door(_ browser: Browser, kept: Bool, on: Bool) -> some View {
         Door(icon: kept ? "bookmark.fill" : "bookmark",
+             on: on,
              help: "Bookmarks",
              alternate: { browser.openBookmarksTab() }) {
             browser.toggleBookmarks()
@@ -1419,9 +1421,10 @@ struct BookmarkDoor: View {
         let browser: Browser
         let bookmarks: Bookmarks
         @ObservedObject var tab: Tab
+        let on: Bool
 
         var body: some View {
-            BookmarkDoor.door(browser, kept: tab.address.map(bookmarks.contains) ?? false)
+            BookmarkDoor.door(browser, kept: tab.address.map(bookmarks.contains) ?? false, on: on)
         }
     }
 }
@@ -1599,7 +1602,7 @@ struct BookmarksDropdown: View {
             }
             Divider().overlay(Palette.hairline)
             VStack(spacing: 1) {
-                Foot(browser.pageKept ? "bookmark.fill" : "bookmark", browser.pageKept ? "Edit This Bookmark\u{2026}" : "Add This Page") {
+                Foot(browser.pageKept ? "bookmark.fill" : "bookmark", browser.pageKept ? "Edit This Bookmark\u{2026}" : "Save to Bookmarks") {
                     browser.bookmarkCurrent()
                 }
                 Foot(nil, "Manage Bookmarks…") { browser.bookmarking = true }
@@ -1613,7 +1616,7 @@ struct BookmarksDropdown: View {
     /// The list as tall as the rows it shows, up to 360 points: the popover
     /// follows it, growing as a folder opens and shrinking as one closes.
     /// It was once sized for the tree with every folder open, which left a
-    /// tall empty gap above Add This Page with them closed (#1309); and
+    /// tall empty gap above Save to Bookmarks with them closed (#1309); and
     /// before that by its rows as it opened, without following them, so a
     /// folder opened into a sliver.
     var listHeight: CGFloat { Self.listHeight(bookmarks.roots, open: expanded) }
@@ -1938,7 +1941,21 @@ final class BookmarkMenu: NSObject, NSMenuDelegate {
         if tracking, !menu.items.contains(where: { $0.tag == Self.mark }) { fill(menu) }
     }
 
-    private var menu: NSMenu? { NSApp.mainMenu?.items.first(where: { $0.title == "Bookmarks" })?.submenu }
+    /// The menu found last, kept while it still hangs from the menu bar
+    /// there now: one SwiftUI replaces has no supermenu any more. Looked
+    /// for by its title at every turn, the whole menu bar was read on each
+    /// frame a playing video's page sends.
+    private weak var found: NSMenu?
+
+    private var menu: NSMenu? {
+        guard let bar = NSApp.mainMenu else { return nil }
+        if let found, Self.hangs(found, from: bar) { return found }
+        found = bar.items.first(where: { $0.title == "Bookmarks" })?.submenu
+        return found
+    }
+
+    /// Whether `menu` is still one of `bar`'s own.
+    static func hangs(_ menu: NSMenu, from bar: NSMenu) -> Bool { menu.supermenu === bar }
 
     /// The window in front's: its profile's bookmarks (see Profiles.swift).
     private var shown: Browser? { Browsers.front.flatMap { !$0.isPopup ? $0 : nil } ?? browser }

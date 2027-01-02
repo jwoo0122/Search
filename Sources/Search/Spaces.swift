@@ -1830,7 +1830,7 @@ struct SpaceButtons: View {
             layout {
                 ForEach(Array(listed.enumerated()), id: \.element.id) { index, space in
                     let shift = self.shift(index, from: from, sizes: sizes)
-                    SpaceButton(browser: browser, space: space, index: index, current: space.id == here,
+                    SpaceButton(browser: browser, space: space, index: index, current: space.id == here && browser.columnPage == nil,
                                 squeezes: squeezes, number: numbers[space.id], dots: dots, vertical: vertical,
                                 carried: space.id == held)
                         // The foot can squeeze each button independently. Measure
@@ -2080,6 +2080,8 @@ private struct SpaceButton: View {
         Button {
             // The click that lets go of a drag doesn't switch or open the menu.
             guard Date().timeIntervalSince(SpaceButtons.dropped) > 0.3 else { return }
+            // Bookmarks or Downloads on screen: back to the space they lie over.
+            if browser.columnPage != nil, space.id == browser.spaceID { return browser.showColumnPage(nil) }
             if current { SpaceMenu.show(for: browser) } else { browser.goToSpace(space.id) }
         } label: {
             ZStack {
@@ -2666,8 +2668,12 @@ enum Ask {
     }
 
     static func bookmarkTabs(_ count: Int, _ roots: [Bookmark], _ then: @escaping (String, Bookmark.ID?) -> Void) {
+        bookmarkTabs(titled: "Bookmark All Tabs", count, roots, then)
+    }
+
+    static func bookmarkTabs(titled title: String, _ count: Int, _ roots: [Bookmark], _ then: @escaping (String, Bookmark.ID?) -> Void) {
         let alert = NSAlert()
-        alert.messageText = "Bookmark All Tabs"
+        alert.messageText = title
         alert.informativeText = count == 1 ? "Save 1 tab in a new folder." : "Save \(count) tabs in a new folder."
 
         let field = NSTextField(frame: NSRect(x: 0, y: 34, width: 260, height: 24))

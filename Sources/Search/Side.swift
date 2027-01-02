@@ -89,6 +89,10 @@ struct SideBar: View {
     @State private var insertion: RowPlacement?
     @State private var arrangingRows = false
     @State private var liftedGroup: (id: UUID, member: Tab.ID)?
+    /// The row in the hand, loose or a group's, from picked up to put down.
+    /// `crossing` is not that: it goes while a split is shown or the hand is
+    /// over the page, and with groups a row among the others never sets it.
+    @State private var heldRow: Tab.ID?
     @State private var arrangingFolders = false
     // On a long run, six extra points per row could carry the row under
     // the mouse right out of the scroll window. Bound the total travel.
@@ -489,6 +493,7 @@ struct SideBar: View {
                 // coming in as this one goes, with nothing between them.
                 pages
                     .onGeometryChange(for: CGRect.self, of: { $0.frame(in: .global) }) { [browser] in browser.columnRows = $0 }
+                    .modifier(ColumnPagePush(browser: browser, width: width))
 
                 Spacer(minLength: 0)
             }
@@ -608,6 +613,14 @@ struct SideBar: View {
         .overlay(alignment: onRight ? .bottomTrailing : .bottomLeading) {
             if doorsTop, !icons {
                 SpreadDoor(browser: browser).padding([.horizontal, .bottom], 10)
+            } else if bare, !bareFoot, !prefs.toolbar {
+                // Extensions at the address with the button hidden leave a
+                // pinless window no foot, and View › Extensions would fall
+                // back to Settings without an anchor in the window.
+                ExtensionSlot(browser: browser, edge: onRight ? .leading : .trailing,
+                              room: 0, puzzle: false, live: true)
+                    .frame(width: 0, height: 0)
+                    .padding([.horizontal, .bottom], 10)
             }
         }
         .onChange(of: width) { _, _ in settleDoors() }
@@ -1282,7 +1295,7 @@ struct SideBar: View {
         let grid = tileListed ? listed : []
         let pinLines = folders.isEmpty
             ? (tileListed ? [] : listed.map { PinRowLine.pin($0, depth: 0) })
-            : Browser.pinRowLines(listed, folders: folders, showing: row.active, keepsOpen: prefs.folderKeepsOpen)
+            : Browser.pinRowLines(listed, folders: folders, showing: row.active, keeps: prefs.folderKeeps)
         let bands = folders.isEmpty ? [:] : PinFolderBand.pieces(pinLines)
         let (groups, rest) = row.drawn(groupsOn: prefs.usesTabGroups, splitView: prefs.splitView)
         let keeps = showsLine(kept: pins.count + listed.count + groups.count, listed: listed.count, loose: rest.filter { !$0.isBlank }.count)
@@ -2141,6 +2154,8 @@ struct SideBar: View {
         var steps: [CGFloat] = []
         /// Where the loose rows start.
         var looseTop: CGFloat = 0
+        /// A loose Arc row is marked in place; only this hint moves.
+        var looseLine: CGFloat?
     }
 
     private func columnPlan() -> ColumnPlan {
@@ -2178,9 +2193,20 @@ struct SideBar: View {
         // Above the loose tabs, where a new one goes with New tab position
         // on Top (Browser.placeForNew): under the groups and the line.
         if newTabOnTop { add("new-tab", .newTab, rowHeight) }
-        let ghost = ghostPlace
+        let held = crossing?.tab ?? heldRow
+        let source = arc ? loose.firstIndex { $0.id == held } : nil
+        let ghost = source == nil ? ghostPlace : nil
         plan.steps = steps(loose, gap: rowGap)
         plan.looseTop = plan.units.isEmpty ? 0 : y + rowGap
+        // With groups the hand's own place (RowPlacement), and the tab may
+        // come out of one. With no loose row yet, the last group shows it.
+        var landing = source == nil ? nil : ghostPlace
+        if arc, !loose.isEmpty, case .loose(let next)? = insertion?.destination {
+            landing = loose.firstIndex { $0.id == next } ?? loose.count
+        }
+        if let landing, let line = PinDrop.looseLine(insertion: landing, carrying: source, steps: plan.steps, gap: rowGap) {
+            plan.looseLine = max(1, plan.looseTop + line)
+        }
         for (index, tab) in loose.enumerated() {
             if ghost == index, let carried = crossingTab { add("ghost", .ghost(carried), ghostHeight(carried)) }
             // Under each tab's row key, not its id: another space's tabs
@@ -2202,7 +2228,10 @@ struct SideBar: View {
     /// groups and loose rows, in the plan's space: nil when it is a pin,
     /// or in a folded group that hides it.
     private func activeRect(_ plan: ColumnPlan) -> CGRect? {
-        guard let id = browser.activeSplit?.left ?? browser.activeID else { return nil }
+        (browser.activeSplit?.left ?? browser.activeID).flatMap { rowRect($0, in: plan) }
+    }
+
+    private func rowRect(_ id: Tab.ID, in plan: ColumnPlan) -> CGRect? {
         let heading = icons ? GroupHeading.compactHeight : GroupHeading.height
         for unit in plan.units {
             switch unit.kind {
@@ -2272,10 +2301,11 @@ struct SideBar: View {
         // column around it and every space's page of the map.
         let active = activeRect(plan)
         return ZStack(alignment: .top) {
-            ColumnWindow(plan: plan, space: browser.spaceID, active: active, whole: fits, room: room) { unit in
+            ColumnWindow(plan: plan, space: browser.spaceID, active: active,
+                         held: heldRow.flatMap { rowRect($0, in: plan) }, whole: fits, room: room) { unit in
                 if case .row(let row) = unit.kind {
                     // Placed by Carried, which holds it at the hand.
-                    looseRow(row, steps: plan.steps, place: unit.y)
+                    looseRow(row, plan: plan, place: unit.y)
                 } else {
                     columnUnit(unit, plan: plan)
                         .alignmentGuide(.top) { _ in -unit.y }
@@ -2306,6 +2336,16 @@ struct SideBar: View {
                     .allowsHitTesting(false)
                     .accessibilityHidden(true)
                     .id(SideBar.namingMark)
+            }
+        }
+        .overlay(alignment: .top) {
+            if let line = plan.looseLine {
+                Capsule().fill(Color.accentColor)
+                    .frame(height: 2)
+                    .padding(.horizontal, 4)
+                    .offset(y: line - 1)
+                    .allowsHitTesting(false)
+                    .accessibilityHidden(true)
             }
         }
         .coordinateSpace(name: "rows")
@@ -2346,14 +2386,17 @@ struct SideBar: View {
     /// scroll's mark for the tab in front: all of them while the rows fit;
     /// scrolled, what is in sight and some way past it either side (band),
     /// and around the tab in front, for the scroll to go to it with its
-    /// neighbours already there. The band is kept here, so that the scroll
-    /// moving it on draws this again and nothing around it.
+    /// neighbours already there. The row in the hand too, wherever the scroll
+    /// has gone since: its drag is its own, and ends with it. The band is
+    /// kept here, so that the scroll moving it on draws this again and
+    /// nothing around it.
     fileprivate struct ColumnWindow<Unit: View>: View {
         let plan: ColumnPlan
         /// Whose rows these are: a band measured in another space's rows is
         /// none of this one's.
         let space: UUID
         let active: CGRect?
+        let held: CGRect?
         let whole: Bool
         let room: Room
         @ViewBuilder let unit: (ColumnPlan.Unit) -> Unit
@@ -2400,6 +2443,7 @@ struct SideBar: View {
                 ranges.append((0, room + 2 * step))
             }
             if let active { ranges.append((active.minY - room, active.maxY + room)) }
+            if let held { ranges.append((held.minY, held.maxY)) }
             return plan.units.compactMap { unit in
                 guard ranges.contains(where: { unit.y + unit.height >= $0.0 && unit.y <= $0.1 }) else { return nil }
                 guard case .group = unit.kind, GroupWindow.needed(height: unit.height, room: room) else { return unit }
@@ -2414,7 +2458,7 @@ struct SideBar: View {
             let drawn = shown()
             if Store.testing {
                 SideBar.window = ["band": CGFloat(band?.at.lowerBound ?? -1), "shown": CGFloat(drawn.count), "units": CGFloat(plan.units.count),
-                                  "total": plan.total, "active": active?.minY ?? -1]
+                                  "total": plan.total, "active": active?.minY ?? -1, "looseLine": plan.looseLine ?? -1]
             }
             return ZStack(alignment: .top) {
                 Color.clear.frame(height: plan.total)
@@ -2491,7 +2535,7 @@ struct SideBar: View {
                     Capsule().fill(Color.accentColor).frame(height: 2).padding(.horizontal, 4).allowsHitTesting(false)
                 }
         case .row(let row):
-            looseRow(row, steps: plan.steps, place: unit.y)
+            looseRow(row, plan: plan, place: unit.y)
         }
     }
 
@@ -2521,7 +2565,7 @@ struct SideBar: View {
         }
     }
 
-    private func looseRow(_ row: LooseRow, steps looseSteps: [CGFloat], place: CGFloat) -> some View {
+    private func looseRow(_ row: LooseRow, plan: ColumnPlan, place: CGFloat) -> some View {
         let index = row.index, tab = row.tab
         // Over its own rows, this row's place is shown by a ghost (see
         // columnPlan): it is not faded as a tab crossing the pins is.
@@ -2531,17 +2575,18 @@ struct SideBar: View {
                        close: { browser.close(tab) })
             // Draw against the row's own top, before Carried replaces that
             // guide with the column offset to position it in the outer stack.
-            .modifier(RowDropMark(line: insertion?.line, id: tab.id, compact: icons))
+            // The Arc column draws one line for them all (plan.looseLine).
+            .modifier(RowDropMark(line: arc ? nil : insertion?.line, id: tab.id, compact: icons))
             // Positions here are among the loose rows; the pinned block
             // sits in front of them in the real list.
-            .modifier(Carried(index: index, steps: looseSteps, vertical: true,
+            .modifier(Carried(index: index, steps: plan.steps, vertical: true,
                               space: "rows", onDropTab: { source, point in drop(source, at: point) },
                               groupDestination: { source, point in destination(source, at: point) },
                               outside: { lifted in browser.dragOut(tab, at: TabDrag.shared.pointer(in: browser), tearing: lifted) }, browser: browser, tab: tab,
                               cross: { cross(tab, $0, from: .rows) },
                               land: { land(tab, $0) }, faded: !ghosted && crossing?.tab == tab.id,
-                               showPlace: { showPlace(tab, $0, among: index) }, holding: holdRows, place: place,
-                               placement: rowPlacement(tab: tab)) {
+                               showPlace: { showPlace(tab, $0, among: index) }, holding: { holdRow(tab.id, $0) }, place: place,
+                               placement: rowPlacement(tab: tab), card: card(top: plan.looseTop)) {
                 if prefs.usesTabGroups {
                     browser.move(tab, within: nil, to: $0)
                 } else {
@@ -2576,7 +2621,13 @@ struct SideBar: View {
                                        excluding: tab.id, vertical: true)
     }
 
-    private func holdRows(_ held: Bool) {
+    /// The first of a run of rows, for the card an Arc one is carried as.
+    private func card(top: CGFloat, leading: CGFloat = 0, trailing: CGFloat = 0) -> CGRect? {
+        arc ? CGRect(x: leading, y: top, width: width - 20 - leading - trailing, height: rowHeight) : nil
+    }
+
+    private func holdRow(_ tab: Tab.ID, _ held: Bool) {
+        heldRow = held ? tab : nil
         withAnimation(Motion.settle) {
             arrangingRows = held && prefs.usesTabGroups && !browser.tabGroups.isEmpty
         }
@@ -2584,7 +2635,7 @@ struct SideBar: View {
 
     private func holdGroup(_ group: TabGroup, _ held: Bool, member: Tab.ID) {
         liftedGroup = held ? (group.id, member) : nil
-        holdRows(held)
+        holdRow(member, held)
     }
 
     private func holdFolders(_ held: Bool) {
@@ -2682,13 +2733,13 @@ struct SideBar: View {
     private func groupRows(_ group: TabGroup, members: [Tab], places: [CGFloat],
                             ghost: Tab?, unit: ColumnPlan.Unit) -> some View {
         let inset = groupRowInset(group)
+        let top = unit.y + (icons ? GroupHeading.compactHeight : GroupHeading.height) + rowGap
         let drawn: GroupWindow?
         let rows: [(index: Int, tab: Tab, above: CGFloat)]
         if unit.bands.isEmpty {
             drawn = nil
             rows = members.enumerated().map { ($0.offset, $0.element, 0) }
         } else {
-            let top = unit.y + (icons ? GroupHeading.compactHeight : GroupHeading.height) + rowGap
             let held = liftedGroup.flatMap { lift in members.firstIndex { $0.id == lift.member } }
             let window = GroupWindow(steps: places, top: top, gap: rowGap, bands: unit.bands, held: held)
             rows = window.slots.map { ($0.index, members[$0.index], $0.above) }
@@ -2707,7 +2758,8 @@ struct SideBar: View {
                                       cross: { cross(tab, $0, from: .rows) },
                                       land: { land(tab, $0) }, faded: crossing?.tab == tab.id,
                                       holding: { holdGroup(group, $0, member: tab.id) },
-                                      reportsGroup: false, placement: rowPlacement(tab: tab)) {
+                                      reportsGroup: false, placement: rowPlacement(tab: tab),
+                                      card: card(top: top, leading: 14, trailing: inset)) {
                         browser.move(tab, within: group.id, to: $0)
                     })
                     .modifier(RowDropMark(line: insertion?.line, id: tab.id, compact: icons))
@@ -3059,6 +3111,11 @@ private struct SideFoot: View {
     /// as fit, the puzzle for the rest (SideBar.bare).
     var bare = false
 
+    /// The downloads button in the foot's row, facing the page.
+    private var sideFetchDoor: some View {
+        FetchDoor(browser: browser, gauge: gauge, arrowEdge: prefs.sidePosition == .right ? .leading : .trailing, live: live)
+    }
+
     var body: some View {
         if bare {
             if !prefs.toolbar {
@@ -3106,10 +3163,13 @@ private struct SideFoot: View {
                 if prefs.showsProfileDoor { ProfileBadge(browser: browser) }
                 if browser.showsSpaces && !buttonsShown { SpaceDot(browser: browser) }
                 if !prefs.toolbar { ExtensionSlot(browser: browser, edge: prefs.sidePosition == .right ? .leading : .trailing, room: prefs.extensionsAtAddressShown ? 0 : room, puzzle: prefs.footPuzzle, live: live && !prefs.extensionsAtTopShown, rows: 2) }
+                // With its page in the column, in the pages' order:
+                // Downloads, Bookmarks, then the spaces (ColumnPage).
+                if prefs.downloadsOpening == .column { sideFetchDoor }
                 if !prefs.hidesBookmarksDoor { BookmarkDoor(browser: browser, arrowEdge: prefs.sidePosition == .right ? .leading : .trailing) }
                 if buttonsShown { SpaceButtons(browser: browser, squeezes: true, plus: false, width: width) }
                 // Only while a download is running, and a moment after.
-                FetchDoor(browser: browser, gauge: gauge, arrowEdge: prefs.sidePosition == .right ? .leading : .trailing, live: live)
+                if prefs.downloadsOpening != .column { sideFetchDoor }
                 // With a button per space the row is centred under the
                 // column: at one side, a row of spaces read as a toolbar
                 // that had slid off. Otherwise at the side, as it always was.
@@ -4064,8 +4124,12 @@ private struct SideRow: View, Equatable {
 
             if interactive {
                 title.contentShape(Rectangle())
-                    .modifier(TabPress(enabled: !editing && !pickedAmongOthers, active: live, selected: $selectedOnPress,
-                                       pressing: $pressed, standsAside: { CornerSpeaker.hovered.contains(tab.id) }) {
+                    // In the Arc column a loose tab is picked up without
+                    // opening its page. The ordinary click still chooses it
+                    // on release (OneClick), and the press's give is unchanged.
+                    .modifier(TabPress(enabled: !editing && !pickedAmongOthers && (!isArc || tab.pin != nil),
+                                       active: live, selected: $selectedOnPress, pressing: $pressed,
+                                       standsAside: { CornerSpeaker.hovered.contains(tab.id) }) {
                         browser.clearTabSelection()
                         browser.select(tab, taking: true)
                     })

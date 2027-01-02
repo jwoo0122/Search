@@ -62,12 +62,35 @@ enum ExtensionFetch {
     }
 
     /// The extension's own grant for this address, as Chrome's same-site
-    /// rule reads it: explicit, or by its manifest.
+    /// rule reads it: explicit, or by its manifest. Held now, and a host it
+    /// asks to reach (see `asksToReach`).
     static func granted(_ url: URL, to context: WKWebExtensionContext, allowDeclaredLoopback: Bool = true) -> Bool {
         guard let scheme = url.scheme?.lowercased(), scheme == "https" || scheme == "http" else { return false }
-        let status = context.permissionStatus(for: url)
-        if status == .grantedExplicitly || status == .grantedImplicitly { return true }
+        if held(url, by: context), asksToReach(url, context.webExtension) { return true }
         return allowDeclaredLoopback && loopback(url) && declares(url, in: context.webExtension.manifest)
+    }
+
+    /// WebKit's grant alone, whatever in the manifest asked for it: a page
+    /// its content scripts run on counts. Enough for a redirect to go on
+    /// there, without the site's cookies (`sign` and `keep` ask `granted`).
+    static func held(_ url: URL, by context: WKWebExtensionContext) -> Bool {
+        guard let scheme = url.scheme?.lowercased(), scheme == "https" || scheme == "http" else { return false }
+        let status = context.permissionStatus(for: url)
+        return status == .grantedExplicitly || status == .grantedImplicitly
+    }
+
+    /// Whether the manifest names this address as a host to reach, and not
+    /// only as a page its content scripts run on or that may message it.
+    /// WebKit needs all of those granted alike, and its status doesn't say
+    /// which one it was; to Chrome only the first is access to the host, and
+    /// a fetch anywhere else is any cross-origin one. Google Dictionary asks
+    /// for no host and runs its script on <all_urls>: its lookup went from
+    /// here with an Origin that its service refuses beside the x-referer it
+    /// sets, and found no definition (#2958). Optional hosts count: whether
+    /// one was given is the status's to say. Paths don't, as in Chrome.
+    static func asksToReach(_ url: URL, _ found: WKWebExtension) -> Bool {
+        found.requestedPermissionMatchPatterns.union(found.optionalPermissionMatchPatterns)
+            .contains { $0.matches(url, options: .ignorePaths) }
     }
 
     /// An app on this Mac its manifest names with a port, as Chrome takes
@@ -848,9 +871,14 @@ enum ExtensionFetch {
             }
         }
 
-        private func permits(_ url: URL, in context: WKWebExtensionContext) -> Bool {
+        /// `hop`: a redirect's next address. WebKit's grant is enough there:
+        /// a request to a host it asked for, sent on to a site only its
+        /// content scripts name (an API handing out a CDN's address), goes
+        /// on as it did, now with no cookies.
+        private func permits(_ url: URL, in context: WKWebExtensionContext, hop: Bool = false) -> Bool {
             context.isLoaded && (!xhr || ExtensionFetch.allowsEmbeddedXHR(url))
-                && ExtensionFetch.granted(url, to: context, allowDeclaredLoopback: !xhr)
+                && (ExtensionFetch.granted(url, to: context, allowDeclaredLoopback: !xhr)
+                    || (hop && ExtensionFetch.held(url, by: context)))
         }
 
         /// The extension's header rules that match, worked out off the main
@@ -921,9 +949,10 @@ enum ExtensionFetch {
                     }
                     return handler(nil)
                 }
-                // Only on to an address the extension is granted too:
+                // Only on to an address the extension is granted too (one
+                // its content scripts run on is enough, without cookies):
                 // anything else fails the fetch, nothing of it read.
-                guard let next = request.url, let context = self.context, self.permits(next, in: context),
+                guard let next = request.url, let context = self.context, self.permits(next, in: context, hop: true),
                       !self.xhr || ExtensionFetch.allowsEmbeddedXHR(next, from: response.url) else {
                     ExtensionFetch.note(["redirectRefused": request.url?.absoluteString ?? ""])
                     self.stopped = true
@@ -939,7 +968,7 @@ enum ExtensionFetch {
                 await self.applyHeaderRules(to: &hop)
                 await self.sign(&hop)
                 guard !self.ended else { return handler(nil) }
-                guard self.permits(next, in: context) else { self.fail(); return handler(nil) }
+                guard self.permits(next, in: context, hop: true) else { self.fail(); return handler(nil) }
                 if self.xhr { self.xhrAuthorization = hop.value(forHTTPHeaderField: "Authorization") }
                 self.tellSent(hop)
                 self.redirected = true

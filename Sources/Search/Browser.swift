@@ -91,6 +91,9 @@ final class Browser: NSObject, ObservableObject {
                 DispatchQueue.main.async { held.forEach { $0.present() } }
             }
             guard oldValue != activeID else { return }
+            // Another tab in front, by a key, a link or a pick: the space
+            // comes back for it to be in sight (ColumnPage).
+            if columnPage != nil { showColumnPage(nil) }
             if prefs.usesTabGroups {
                 let folded = Set(tabGroups.filter(\.collapsed).map(\.id))
                 if !folded.isEmpty, tabs.contains(where: { tab in
@@ -377,8 +380,19 @@ final class Browser: NSObject, ObservableObject {
     /// Take the window's row and profile before asking, so the folder
     /// holds the same pages even if a tab changes while the sheet is open.
     func bookmarkAllTabs(asking: @MainActor (Int, [Bookmark], @escaping (String, Bookmark.ID?) -> Void) -> Void) {
+        bookmark(tabs, asking: asking)
+    }
+
+    /// A tab whose page goes in a folder of tabs: not private, not benched.
+    static func keepsPage(_ tab: Tab) -> Bool {
+        !tab.shy && !tab.bench && tab.address != nil
+    }
+
+    /// These tabs' pages into a new folder, as Bookmark All Tabs does for
+    /// the window (the tab menu's Bookmark 3 Tabs… for the picked ones).
+    func bookmark(_ tabs: [Tab], asking: @MainActor (Int, [Bookmark], @escaping (String, Bookmark.ID?) -> Void) -> Void) {
         let pages = tabs.compactMap { tab -> Bookmark? in
-            guard !tab.shy, !tab.bench, let url = tab.address else { return nil }
+            guard Self.keepsPage(tab), let url = tab.address else { return nil }
             return .site(tab.title, url)
         }
         guard !pages.isEmpty else { return }
@@ -423,7 +437,11 @@ final class Browser: NSObject, ObservableObject {
     }
 
     /// The button: the list, never a card left from before.
+    /// Wherever Settings › Appearance › Tabs › Bookmarks › Open Bookmarks
+    /// says; under the button where that place isn't there to have it.
     func toggleBookmarks() {
+        if hasColumnPage(.bookmarks) { return toggleColumnPage(.bookmarks) }
+        if prefs.bookmarksOpening == .tab { return bookmarking.toggle() }
         if !bookmarksOpen { bookmarkCard = nil }
         bookmarksOpen.toggle()
     }
@@ -541,6 +559,11 @@ final class Browser: NSObject, ObservableObject {
             if folded != oldValue, !isPopup { Browsers.saveSoon() }
         }
     }
+    /// The page of the column before its spaces on screen, if one is
+    /// (ColumnPages.swift).
+    @Published var columnPage: ColumnPage?
+    /// One on its way in or out: the spaces' rows are drawn while it moves.
+    @Published var columnPageMoving = false
     /// The window's pins left out of its column and its strip: a window of
     /// open tabs alone, as one a tab was dragged out to is in Arc (see
     /// Pinless.swift). Written down with the window, as the fold is.
@@ -1422,13 +1445,14 @@ final class Browser: NSObject, ObservableObject {
                     } else {
                         offerAppleSave(login, origin: origin, tabID: tab, updateOnly: true)
                     }
+                case .sent: self?.announce("Sent to Apple Passwords")
                 case .unconfirmed: self?.announce("Couldn't confirm the save. Check Apple Passwords.")
                 }
             } catch is CancellationError {
                 return
             } catch {
                 let detail = apple.state == .paired
-                    ? ApplePasswords.words(for: error) : "Connect again in Settings › Passwords"
+                    ? apple.saveWords(for: error) : "Connect again in Settings › Passwords"
                 self?.announce("Couldn't save to Apple Passwords. \(detail)")
             }
         }
@@ -1513,8 +1537,10 @@ final class Browser: NSObject, ObservableObject {
         guard let offer = cardOffering else { return }
         cardOffering = nil
         guard CardKeeper.macHasPassword else { announce(CardKeeper.needsPassword); return }
-        guard CardKeeper.shelf.keep(offer.secret, nickname: "", replacing: nil) != nil else {
-            announce(CardKeeper.macHasPassword ? "The keychain refused it" : CardKeeper.needsPassword)
+        do {
+            try CardKeeper.shelf.keep(offer.secret, nickname: "", replacing: nil)
+        } catch {
+            announce(CardKeeper.words(for: error), seconds: 8)
             return
         }
         cardsChanged &+= 1
@@ -2700,8 +2726,10 @@ final class Browser: NSObject, ObservableObject {
     func showDownloads(toggles: Bool = false) {
         // With the spaces out, beside the tray, whatever the setting says.
         if takenBySpread(.downloads) { return }
+        if hasColumnPage(.downloads) { return toggles ? toggleColumnPage(.downloads) : showColumnPage(.downloads) }
         switch prefs.downloadsOpening {
-        case .tab:
+        // In the column, but no column of titles to have it in: their tab.
+        case .tab, .column:
             hoarding = true
         case .popover:
             downloadsHanging = toggles ? !downloadsHanging : true
@@ -4074,7 +4102,11 @@ final class Browser: NSObject, ObservableObject {
     /// The profile this window is in, for its whole life: its spaces, its
     /// sign-ins, its history and bookmarks.
     let profileID: UUID
-    @Published var spaceID = Space.firstID
+    @Published var spaceID = Space.firstID {
+        // Another space, by its button, a key or a link: Bookmarks or
+        // Downloads give way (ColumnPages.swift).
+        didSet { if spaceID != oldValue, columnPage != nil { showColumnPage(nil) } }
+    }
     /// The space on its way in while its rows slide into place, before the
     /// column takes it (SpaceSwipe.bring): drawn in the place beside this one.
     var spaceComing: UUID?
@@ -5084,6 +5116,12 @@ final class Browser: NSObject, ObservableObject {
         // changes what they show has to be heard here.
         prefs.objectWillChange
             .sink { [weak self] in self?.objectWillChange.send() }
+            .store(in: &bag)
+        // Bookmarks or Downloads up in the column, and then no place there
+        // for it: the page goes, heard once the setting has changed.
+        prefs.objectWillChange
+            .receive(on: RunLoop.main)
+            .sink { [weak self] in self?.dropColumnPageGone() }
             .store(in: &bag)
 
         // Settings › Auto-play: every tab's next page view follows.
@@ -9661,6 +9699,7 @@ final class Browser: NSObject, ObservableObject {
     /// a plain click selects the tab of this space already on it, the one in
     /// front first. Nothing ties that tab to the bookmark. ⌘ opens another.
     func openSideBookmark(_ url: URL, behind: Bool? = nil) {
+        if sendBookmark(url) { return }
         let behind = behind ?? NSApp.currentEvent?.modifierFlags.contains(.command) ?? false
         if prefs.sideBookmarksReuse, !behind, let tab = openTab(for: url) {
             editing = false
@@ -9679,7 +9718,10 @@ final class Browser: NSObject, ObservableObject {
             ?? pins.first { Browser.samePage(url, $0.address) }
     }
 
-    func openBookmark(_ url: URL) {
+    /// True when it opened in front, false behind (⌘).
+    @discardableResult
+    func openBookmark(_ url: URL) -> Bool {
+        if sendBookmark(url) { return true }
         let behind = NSApp.currentEvent?.modifierFlags.contains(.command) ?? false
         if !behind, let active, active.isBlank || active.page?.kind == .bookmarks, active.pin == nil, !active.floating {
             active.go(to: url)
@@ -9688,6 +9730,7 @@ final class Browser: NSObject, ObservableObject {
         } else {
             open(url, foreground: !behind, from: active, mayWait: behind)
         }
+        return !behind
     }
 
     /// A folder's bookmarks, not those of the folders in it, each in a new
@@ -9703,19 +9746,20 @@ final class Browser: NSObject, ObservableObject {
     /// goes as the page starts: the list off the button used to stay open
     /// over the page it had just sent you to. A middle-click opens it in a
     /// new tab behind this one and leaves the list open for the next; with
-    /// ⇧ it goes to the new tab, and the list closes.
-    func pickBookmark(_ url: URL, inNewTab: Bool = false) {
+    /// ⇧ it goes to the new tab, and the list closes. True when it opened
+    /// in front.
+    @discardableResult
+    func pickBookmark(_ url: URL, inNewTab: Bool = false) -> Bool {
+        if inNewTab, sendBookmark(url) { return true }
         let foreground = !inNewTab || NSApp.currentEvent?.modifierFlags.contains(.shift) == true
         if foreground {
             // From the Bookmarks tab, the bookmark opens in it, as Chrome's
             // manager does; Back comes back to the list.
             bookmarksOpen = false
         }
-        if inNewTab {
-            open(url, foreground: foreground, from: active, mayWait: true)
-        } else {
-            openBookmark(url)
-        }
+        guard inNewTab else { return openBookmark(url) }
+        open(url, foreground: foreground, from: active, mayWait: true)
+        return foreground
     }
 
     /// Pages in a window of their own, in this window's space, the first in

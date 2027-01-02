@@ -238,8 +238,8 @@ enum SettingsIndex {
               advanced: true, within: "downloads.extras"),
         .init(id: "downloads.open", group: "downloads", icon: "tray.and.arrow.down",
               title: "Open Downloads", detail: "From its button, ⇧⌘J and History › Downloads",
-              more: "In a tab, as the side panel's card floating by the downloads button, or in the side panel beside the page.",
-              keys: ["downloads.open"], words: ["downloads window", "popover", "side panel"], advanced: true),
+              more: "In a tab, as the side panel's card floating by the downloads button, in the side panel beside the page, or in the column: a page of it before the first space, a swipe past it away, that comes over whichever space you are in and goes back to it.",
+              keys: ["downloads.open"], words: ["downloads window", "popover", "side panel", "column", "sidebar", "swipe"], advanced: true),
 
         // Themes
         .init(id: "home.theme", group: "themes", icon: "photo.artframe",
@@ -536,8 +536,13 @@ enum SettingsIndex {
               keys: ["bookmarks.side.reuse"], words: ["switch to tab", "already open", "duplicate", "existing tab", "reuse"],
               within: "bookmarks.side"),
         .init(id: "bookmarks.extras", group: "tablook", icon: "bookmark",
-              title: "Bookmarks bar", detail: "Icons only, or only on new tabs",
+              title: "Bookmarks", detail: "Where they open, and the bar with icons only or only on new tabs",
               kind: .wide, advanced: true),
+        .init(id: "bookmarks.open", group: "tablook", icon: "book",
+              title: "Open Bookmarks", detail: "From the bookmark button",
+              more: "Under the button, in a tab, or in the column: a page of it before the first space, a swipe past it away, that comes over whichever space you are in and goes back to it. With Open Downloads in the column too, Downloads come one swipe further. Manage Bookmarks… always opens the tab.",
+              keys: ["bookmarks.open"], words: ["bookmarks window", "popover", "dropdown", "column", "sidebar", "swipe", "manage bookmarks"],
+              advanced: true, within: "bookmarks.extras"),
         .init(id: "bookmarks.iconsOnly", group: "tablook", icon: "square.grid.2x2",
               title: "Show icons only on the bookmarks bar", detail: "Each bookmark as its site's icon, its name on hover",
               more: "Folders keep their names. With the bookmarks in the sidebar, they sit side by side there as tiles. A bookmark you renamed to nothing already shows its icon alone.",
@@ -990,6 +995,12 @@ enum SettingsIndex {
               keys: [SpaceRoutes.key, SpaceRoutes.rulesKey, SpaceRoutes.otherKey],
               words: ["arc", "air traffic control", "route", "routing", "rules", "domain", "site", "open in space", "default space", "default profile", "everything else", "links from other apps"],
               parent: "spaces"),
+        .init(id: "spaces.links.bookmarks", group: "spaces", icon: "bookmark",
+              title: "Bookmarks too", detail: "A bookmark to a site you chose opens in its space",
+              more: "From the bookmarks bar, the list under the bookmark button, the Bookmarks page and the sidebar. Everything else is only for links from other apps, so a bookmark no site matches opens where you are. So does one opened from a private tab.",
+              keys: [SpaceRoutes.bookmarksKey],
+              words: ["bookmarks", "bookmarks bar", "route", "open in space", "air traffic control"],
+              within: "spaces.links"),
         .init(id: "links.ask", group: "spaces", icon: "questionmark.square.dashed",
               title: "Ask which space for links from other apps",
               detail: "Choose the space a link from another app opens in, before it loads",
@@ -1057,9 +1068,9 @@ enum SettingsIndex {
               advanced: true, within: "pins.folders"),
         .init(id: "pins.folderKeepsOpen", group: "pins", icon: "eye",
               title: "Open pins stay under a folded folder", detail: "Its pages you have open stay listed under its heading, as in Arc, until ⌘W",
-              more: "A folded pin folder keeps listing, under its heading, its own pins that are open, and those Search put to sleep after a while or that you put to sleep. One closed with ⌘W, or not opened since Search started, goes back in, still in the folder. Those in a folder inside it stay listed too, and live folders are left as they are. Off, only the page you are on shows under a folded folder.",
-              keys: ["pins.folderKeepsOpen"],
-              words: ["arc", "folder", "folded", "collapsed", "open", "opened", "loaded", "awake", "visible", "keep", "pinned folder", "tabs"],
+              more: "A folded pin folder keeps listing, under its heading, its own pins that are open, and those Search put to sleep after a while or that you put to sleep. One closed with ⌘W, or not opened since Search started, goes back in, still in the folder. Those in a folder inside it stay listed too, and live folders are left as they are. Only the last used keeps one page per folded folder, the one you were on last, and the others fold away, still open; ⌘W on it leaves the folder folded whole. Off, only the page you are on shows under a folded folder.",
+              keys: ["pins.folderKeepsOpen", "pins.folderKeepsLast"],
+              words: ["arc", "last used", "last clicked", "folder", "folded", "collapsed", "open", "opened", "loaded", "awake", "visible", "keep", "pinned folder", "tabs"],
               advanced: true, within: "pins.folders"),
         .init(id: "pins.commandNewTab", group: "pins", icon: "command",
               title: "⌘-click on a pin opens a new tab",
@@ -1106,6 +1117,11 @@ enum SettingsIndex {
               title: "Bookmarks after places you've been", detail: "In the address field's list, History comes first and your bookmarks follow",
               more: "Typing in ⌘T's or ⌘L's field lists your bookmarks first, then where you have been. With this on, the place you most likely mean from History comes first, and a bookmark that matches comes right after it. A page that is both still shows once, as the bookmark.",
               keys: ["field.bookmarksAfter"], words: ["bookmarks", "history", "order", "suggestions", "cmd t", "cmd l", "first", "top", "list", "address"], advanced: true, within: "field.extras"),
+        .init(id: "field.rowKeys", group: "opening", icon: "command",
+              title: "Row numbers while ⌘ is held", detail: "In Search Tabs and the new tab field, ⌘1, ⌘2… take the rows",
+              more: "Hold ⌘ alone for a moment and the rows show their numbers, also while ⌘K walks through Search Tabs. With neither list up, ⌘1–9 switch tabs as before.",
+              keys: ["field.rowKeys"], words: ["numbers", "shortcut", "cmd 1", "raycast", "switcher", "search tabs", "cmd k", "cmd t", "list", "rows"],
+              advanced: true, within: "field.extras"),
         .init(id: "commandbar", group: "opening", icon: "chevron.right.square",
               title: "Address bar commands", detail: "\"settings\" or \"new tab\" alone in the address field goes there",
               more: "Part of a name, like \"down\" or \"dwn\", shows the command lower in the list, with every menu command and Settings page whose name has the words typed, as Arc's Command Bar.",
@@ -1294,7 +1310,7 @@ enum SettingsIndex {
               keys: ["wheel.zoom"], words: ["zoom", "scroll", "mouse wheel", "command", "ctrl", "bigger", "smaller", "firefox"], advanced: true, within: "mouse.habits"),
         .init(id: "bookmarks.fromMenu", group: "mouse", icon: "contextualmenu.and.cursorarrow",
               title: "In the right-click menu", detail: "Bookmark, go to a selected address or open a link, tab or bookmark in another browser",
-              more: "Bookmark adds the page you right-clicked (⇧⌘B) or lets you edit its bookmark. Go to opens an address in selected text in a new tab. Open in another browser sends just the web address to the browser you pick. Private tabs never offer it.",
+              more: "Bookmark adds the page you right-clicked (⇧⌘B) or lets you edit its bookmark, and puts several selected tabs in a new folder. Go to opens an address in selected text in a new tab. Open in another browser sends just the web address to the browser you pick. Private tabs never offer it.",
               keys: ["bookmarks.fromMenu", "menu.goToSelection", "menu.otherBrowsers"],
               words: ["open in another browser", "safari", "chrome", "firefox", "add bookmark", "favorite", "context menu", "contextual menu", "right click", "save page", "tab menu",
                       "go to", "open address", "selected text", "selection", "url", "domain"],
@@ -1572,6 +1588,7 @@ enum SettingsIndex {
             return false
         case "profiles.oneWindow": return Profiles.shared.several
         case "spaces.collapse": return prefs.usesSpaces && prefs.spaceHeading
+        case "spaces.links.bookmarks": return prefs.usesSpaces && prefs.sendsLinksToSpaces
         case "spaces.links", "links.ask", "spaces.buttons", "spaces.spread", "spaces.wrap", "spaces.heading", "pins.sameTab", "signins.manage": return prefs.usesSpaces
         case "spaces.dots", "spaces.plus": return prefs.showsSpaceButtons
         case "spaces.buttons.everyProfile": return prefs.showsSpaceButtons && prefs.profilesInOneWindow && Profiles.shared.several
@@ -1633,7 +1650,7 @@ enum SettingsIndex {
         case "downloads.rememberFolder": return "Turn on Ask where to save each file in General › Downloads"
         case YouTubePiPSkip.key: return "Choose Search’s window under Browsing › The floating video"
         case "toolbar.left", "tabs.compact", "address.width", "window.top", "tabs.horizontalPinFolders": return "Only with the tabs across the top"
-        case "bookmarks.extras": return "Only with the bookmarks bar shown"
+        case "bookmarks.iconsOnly", "bookmarks.newTabOnly": return "Only with the bookmarks bar shown"
         case "tabs.click": return "Only with titles in the column or tabs across the top"
         case "sidebar.roomy", "sidebar.doorsUp", "sidebar.foldButton", "sidebar.narrowIcons", "sidebar.arc": return "Only with titles in the column"
         case "sidebar.narrowIcons.helm": return "Only with Narrow to icons on and back, forward or reload beside the tabs"
@@ -1661,6 +1678,7 @@ enum SettingsIndex {
         case "profiles.oneWindow": return "Only with more than one profile"
         case "spaces.links", "links.ask", "spaces.buttons", "spaces.spread", "spaces.wrap", "spaces.heading", "pins.sameTab", "signins.manage": return "Only with Spaces on"
         case "spaces.collapse": return "Only with Space name above the tabs on"
+        case "spaces.links.bookmarks": return "Only with Send links to a space on"
         case "spaces.dots", "spaces.plus": return "Only with One button per space on"
         case "spaces.buttons.everyProfile": return "Only with One button per space and Profiles in one window on"
         case "spaces.spreadPages": return "Only with Every space side by side on"
@@ -2060,6 +2078,9 @@ extension SettingsIndex {
         case "field.bookmarksAfter":
             guard let on = value as? Bool else { return false }
             prefs.bookmarksAfterHistory = on
+        case "field.rowKeys":
+            guard let on = value as? Bool else { return false }
+            prefs.rowKeys = on
         case "sidebar.floating":
             guard let on = value as? Bool else { return false }
             prefs.floatingColumn = on

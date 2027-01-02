@@ -477,6 +477,12 @@ struct SiteCard: View {
                 .frame(height: MenuMetrics.row)
                 .help(tab.shy ? "Only in this private tab, until it closes. Uses more memory." : "Prevents sleep and automatic closure, even when memory is low. You can still close the tab.")
             }
+            if Self.clears(tab) {
+                Separator()
+                // The card's own tab, not the one the menu would take
+                // (Browser.siteDataReloadTab). The question names the site.
+                Row(SiteDataReload.title, keys: ShortcutStore.shared.key(for: SiteDataReload.command)?.display ?? "") { after { tab.clearSiteAndReload() } }
+            }
         }
     }
 
@@ -556,6 +562,12 @@ struct SiteCard: View {
         if let host = Self.blockerHost(tab, browser) {
             Blocker(host: host) { tab.reload() }
         }
+    }
+
+    /// Whether the card ends with Clear Site Data and Reload…: a web page
+    /// that is there, not one asleep, on its way or of Search's own.
+    static func clears(_ tab: Tab) -> Bool {
+        SiteDataReload.site(at: tab.siteDataReloadAddress) != nil
     }
 
     /// The site the blocker line is about, when the card has that line.
